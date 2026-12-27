@@ -421,6 +421,7 @@ class ParsedEntry:
     title: str
     due_at: Optional[datetime]
     recurrence: Optional[RecurrenceRule] = None
+    matched_spans: tuple[tuple[int, int], ...] = ()
 
     def preview_text(self, now: Optional[datetime] = None) -> str:
         if self.due_at is None and self.recurrence is None:
@@ -429,6 +430,18 @@ class ParsedEntry:
         if self.recurrence is not None:
             return f"{self.title}   ·   {due_label}   (↻ {self.recurrence.describe()})"
         return f"{self.title}   ·   {due_label}"
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[list[int]] = []
+    for s, e in sorted(spans):
+        if e <= s:
+            continue
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return [(s, e) for s, e in merged]
 
 
 def _mask_span(spans: list[tuple[int, int]], start: int, end: int) -> None:
@@ -842,9 +855,20 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
     Entries without any date or recurrence expression are valid and saved without a due date.
     """
     now = (now or datetime.now()).replace(microsecond=0)
+    left_pad = len(text) - len(text.lstrip())
     original = text.strip()
     if not original:
         raise ValueError("Type something to remember first.")
+
+    def _spans_out(raw_spans: list[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+        cleaned: list[tuple[int, int]] = []
+        for s, e in _merge_spans(raw_spans):
+            # Trim trailing sentence punctuation from highlight spans (e.g. "at 9am.")
+            while e > s and original[e - 1] in ".,;":
+                e -= 1
+            if e > s:
+                cleaned.append((s + left_pad, e + left_pad))
+        return tuple(cleaned)
 
     spans: list[tuple[int, int]] = []
     explicit_time, _ = _extract_time(original, spans)
@@ -882,11 +906,11 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
                 )
         first_due = recurrence.first_occurrence(now, explicit_date=explicit_date)
         title = _strip_spans_and_clean(original, spans) or original
-        return ParsedEntry(title=title, due_at=first_due, recurrence=recurrence)
+        return ParsedEntry(title=title, due_at=first_due, recurrence=recurrence, matched_spans=_spans_out(spans))
 
     if due_dt is not None:
         title = _strip_spans_and_clean(original, spans) or original
-        return ParsedEntry(title=title, due_at=due_dt, recurrence=None)
+        return ParsedEntry(title=title, due_at=due_dt, recurrence=None, matched_spans=_spans_out(spans))
 
     # Time-only entry, e.g., "Call John at 4pm" or "Take walk this evening"
     if explicit_time is not None:
@@ -894,7 +918,7 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
         if candidate <= now:
             candidate += timedelta(days=1)
         title = _strip_spans_and_clean(original, spans) or original
-        return ParsedEntry(title=title, due_at=candidate, recurrence=None)
+        return ParsedEntry(title=title, due_at=candidate, recurrence=None, matched_spans=_spans_out(spans))
 
     # Guarded dateparser fallback for uncommon explicit date expressions
     if search_dates is not None and _SAFE_DATEPARSER_HINT_RE.search(original):
@@ -927,7 +951,12 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
                 if idx >= 0:
                     _mask_span(fallback_spans, idx, idx + len(phrase))
                 title = _strip_spans_and_clean(original, fallback_spans) or original
-                return ParsedEntry(title=title, due_at=due_fallback, recurrence=None)
+                return ParsedEntry(
+                    title=title,
+                    due_at=due_fallback,
+                    recurrence=None,
+                    matched_spans=_spans_out(fallback_spans),
+                )
 
     # No date or recurrence found -> save cleanly as an undated entry (preserve full original text)
     return ParsedEntry(title=re.sub(r"\s+", " ", original).strip(), due_at=None, recurrence=None)

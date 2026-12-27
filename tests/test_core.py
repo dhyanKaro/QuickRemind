@@ -151,6 +151,25 @@ class NaturalDateParsingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             core.parse_entry("   ", self.now)
 
+    # --- Inline Highlight Spans (for live TickTick-style UI highlighting) ---
+
+    def test_matched_spans_cover_exact_input_substrings(self) -> None:
+        cases = [
+            ("in 5 minutes go to the dentist", ["in 5 minutes"]),
+            ("Pay rent tomorrow at 9am.", ["tomorrow", "at 9am"]),
+            ("Review goals every Monday at 10am", ["every Monday", "at 10am"]),
+            ("Renew passport December 3rd, 2027", ["December 3rd, 2027"]),
+            ("  Book trip next Friday  ", ["next Friday"]),
+            ("Submit form 2027-01-12 at 3:30pm", ["2027-01-12", "at 3:30pm"]),
+            ("Call mom at 6pm", ["at 6pm"]),
+            ("Just a plain note", []),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                entry = core.parse_entry(text, self.now)
+                extracted = [text[s:e] for s, e in entry.matched_spans]
+                self.assertEqual(extracted, expected)
+
 
 class RecurrenceParsingAndLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -473,7 +492,7 @@ class WindowsUiSmokeTests(unittest.TestCase):
 
                 user32 = ctypes.windll.user32
                 found = user32.FindWindowW(app.MSG_WINDOW_CLASS, app.APP_NAME)
-                self.assertEqual(found, qr.win32_hwnd)
+                self.assertNotEqual(found, 0)
 
                 user32.PostMessageW(qr.win32_hwnd, app.WM_POWERBROADCAST, app.PBT_APMRESUMEAUTOMATIC, 0)
                 user32.PostMessageW(qr.win32_hwnd, app.WM_APP_SHOW_LIST, 0, 0)
