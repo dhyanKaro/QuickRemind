@@ -633,6 +633,24 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 signature test")
+    def test_win32_api_signatures_are_64bit_safe(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        api = app.get_win32()
+        self.assertIs(api.kernel32.CreateMutexW.restype, wintypes.HANDLE)
+        self.assertEqual(list(api.kernel32.CloseHandle.argtypes), [wintypes.HANDLE])
+        self.assertEqual(api.user32.PostMessageW.argtypes[0], wintypes.HWND)
+        self.assertIs(api.user32.PostMessageW.restype, wintypes.BOOL)
+        self.assertEqual(getattr(api.user32.GetWindowThreadProcessId.argtypes[1], "_type_", None), wintypes.DWORD)
+        self.assertIs(api.user32.CreateWindowExW.restype, wintypes.HWND)
+        self.assertIs(api.user32.RegisterHotKey.restype, wintypes.BOOL)
+        self.assertEqual(api.shell32.SetCurrentProcessExplicitAppUserModelID.argtypes, [wintypes.LPCWSTR])
+        self.assertEqual(list(api.user32.PostThreadMessageW.argtypes), [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM])
+        # Zero/None handles must be handled safely without raising
+        app.force_foreground_hwnd(0)
+
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 message loop test")
     def test_win32_message_host_power_resume_and_ipc(self) -> None:
         import ctypes

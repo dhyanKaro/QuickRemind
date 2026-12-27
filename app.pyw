@@ -37,11 +37,9 @@ from core import (  # noqa: E402
 
 try:
     from PySide6.QtCore import (
-        QEvent,
         QPoint,
         QPointF,
         QRectF,
-        QSize,
         Qt,
         QTimer,
         Signal,
@@ -80,7 +78,6 @@ try:
         QPlainTextEdit,
         QPushButton,
         QScrollArea,
-        QSizeGrip,
         QSizePolicy,
         QSystemTrayIcon,
         QTextEdit,
@@ -125,6 +122,96 @@ APP_USER_MODEL_ID = "QuickRemind.App.0.3"
 
 POLL_INTERVAL_MS = 2000
 SLEEP_GAP_THRESHOLD_SECONDS = 25.0
+
+
+class _Win32Api:
+    """Lazily wraps Win32 DLLs with explicit 64-bit-safe argtypes/restype."""
+
+    def __init__(self) -> None:
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.shell32 = ctypes.WinDLL("shell32")
+        self._configure()
+
+    def _configure(self) -> None:
+        u, k, s = self.user32, self.kernel32, self.shell32
+
+        k.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        k.CreateMutexW.restype = wintypes.HANDLE
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+        k.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        k.GetModuleHandleW.restype = wintypes.HMODULE
+        k.GetCurrentThreadId.argtypes = []
+        k.GetCurrentThreadId.restype = wintypes.DWORD
+
+        u.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.DefWindowProcW.restype = ctypes.c_ssize_t
+        u.RegisterClassW.argtypes = [ctypes.c_void_p]
+        u.RegisterClassW.restype = wintypes.ATOM
+        u.CreateWindowExW.argtypes = [
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            wintypes.LPVOID,
+        ]
+        u.CreateWindowExW.restype = wintypes.HWND
+        u.DestroyWindow.argtypes = [wintypes.HWND]
+        u.DestroyWindow.restype = wintypes.BOOL
+        u.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+        u.RegisterHotKey.restype = wintypes.BOOL
+        u.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.UnregisterHotKey.restype = wintypes.BOOL
+        u.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        u.GetMessageW.restype = wintypes.BOOL
+        u.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u.TranslateMessage.restype = wintypes.BOOL
+        u.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u.DispatchMessageW.restype = ctypes.c_ssize_t
+        u.PostQuitMessage.argtypes = [ctypes.c_int]
+        u.PostQuitMessage.restype = None
+        u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.PostMessageW.restype = wintypes.BOOL
+        u.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.PostThreadMessageW.restype = wintypes.BOOL
+        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u.FindWindowW.restype = wintypes.HWND
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+
+        s.SetCurrentProcessExplicitAppUserModelID.argtypes = [wintypes.LPCWSTR]
+        s.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+
+
+_WIN32_API: Optional[_Win32Api] = None
+
+
+def get_win32() -> _Win32Api:
+    """Return the shared Win32 API wrapper (configured with safe signatures)."""
+    global _WIN32_API
+    if _WIN32_API is None:
+        _WIN32_API = _Win32Api()
+    return _WIN32_API
 
 # ---------------------------------------------------------------------------
 # Theme & icon helpers
@@ -702,11 +789,11 @@ def force_foreground_hwnd(hwnd: int) -> None:
     if sys.platform != "win32" or not hwnd:
         return
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        api = get_win32()
+        user32 = api.user32
         fg_hwnd = user32.GetForegroundWindow()
         fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
-        cur_tid = kernel32.GetCurrentThreadId()
+        cur_tid = api.kernel32.GetCurrentThreadId()
         attached = False
         if fg_tid and fg_tid != cur_tid:
             attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
@@ -1400,8 +1487,9 @@ class QuickRemindApp(QObject):
         self.win32_thread.start()
 
     def _win32_worker(self, register_hotkey: bool = True) -> None:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        api = get_win32()
+        user32 = api.user32
+        kernel32 = api.kernel32
         self.win32_thread_id = kernel32.GetCurrentThreadId()
 
         WNDPROCTYPE = ctypes.WINFUNCTYPE(
@@ -1411,8 +1499,6 @@ class QuickRemindApp(QObject):
             wintypes.WPARAM,
             wintypes.LPARAM,
         )
-        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.DefWindowProcW.restype = ctypes.c_ssize_t
 
         class WNDCLASSW(ctypes.Structure):
             _fields_ = [
@@ -2335,7 +2421,9 @@ class QuickRemindApp(QObject):
         if box.exec() != QMessageBox.StandardButton.Yes:
             return
         self.shutdown()
-        QApplication.instance().quit() if QApplication.instance() is not None else None
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def shutdown(self) -> None:
         self._shutting_down = True
@@ -2346,9 +2434,9 @@ class QuickRemindApp(QObject):
         if sys.platform == "win32":
             try:
                 if self.win32_hwnd:
-                    ctypes.windll.user32.PostMessageW(self.win32_hwnd, WM_DESTROY, 0, 0)
+                    get_win32().user32.PostMessageW(self.win32_hwnd, WM_DESTROY, 0, 0)
                 elif self.win32_thread_id:
-                    ctypes.windll.user32.PostThreadMessageW(self.win32_thread_id, WM_QUIT, 0, 0)
+                    get_win32().user32.PostThreadMessageW(self.win32_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
         for obj in (self.capture_window, self.due_window, self.list_window, self.toast_window):
@@ -2378,17 +2466,18 @@ def _acquire_single_instance_or_signal(open_capture: bool = False) -> Optional[i
     """
     if sys.platform != "win32":
         return 1
-    kernel32 = ctypes.windll.kernel32
-    user32 = ctypes.windll.user32
-    mutex = kernel32.CreateMutexW(None, False, SINGLETON_MUTEX_NAME)
-    last_err = kernel32.GetLastError()
+    api = get_win32()
+    mutex = api.kernel32.CreateMutexW(None, False, SINGLETON_MUTEX_NAME)
+    last_err = ctypes.get_last_error()
+    if not mutex:
+        log_error(f"Could not create single-instance mutex (error {last_err}); continuing without it.")
+        return 1
     if last_err == ERROR_ALREADY_EXISTS:
-        existing_hwnd = user32.FindWindowW(MSG_WINDOW_CLASS, APP_NAME)
+        existing_hwnd = api.user32.FindWindowW(MSG_WINDOW_CLASS, APP_NAME)
         if existing_hwnd:
             msg = WM_APP_SHOW_CAPTURE if open_capture else WM_APP_SHOW_LIST
-            user32.PostMessageW(existing_hwnd, msg, 0, 0)
-        if mutex:
-            kernel32.CloseHandle(mutex)
+            api.user32.PostMessageW(existing_hwnd, msg, 0, 0)
+        api.kernel32.CloseHandle(mutex)
         return None
     return mutex
 
@@ -2406,7 +2495,7 @@ def main() -> None:
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        get_win32().shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     except Exception:
         pass
 
@@ -2435,9 +2524,9 @@ def main() -> None:
         log_error(f"Fatal app error: {exc}\n{traceback.format_exc()}")
         raise
     finally:
-        if mutex_handle and sys.platform == "win32":
+        if mutex_handle and mutex_handle != 1 and sys.platform == "win32":
             try:
-                ctypes.windll.kernel32.CloseHandle(mutex_handle)
+                get_win32().kernel32.CloseHandle(mutex_handle)
             except Exception:
                 pass
     sys.exit(code)
