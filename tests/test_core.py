@@ -633,6 +633,34 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_highlighted_line_edit_single_line_invariants(self) -> None:
+        from PySide6.QtCore import QEvent, QMimeData
+        from PySide6.QtGui import QKeyEvent
+
+        widget = app.HighlightedLineEdit(placeholder="test")
+        submitted: list[str] = []
+        widget.submitted.connect(lambda: submitted.append("submitted"))
+
+        # Shift+Enter must submit rather than inserting a newline
+        event = QKeyEvent(
+            QEvent.Type.KeyPress, app.Qt.Key.Key_Return, app.Qt.KeyboardModifier.ShiftModifier
+        )
+        widget.keyPressEvent(event)
+        self.assertEqual(submitted, ["submitted"])
+        self.assertEqual(widget.toPlainText(), "")
+
+        # Multi-line paste is flattened onto a single line
+        mime = QMimeData()
+        mime.setText("line one\nline two\r\nline three")
+        widget.insertFromMimeData(mime)
+        self.assertEqual(widget.toPlainText(), "line one line two line three")
+
+        widget.setPlainText("Call mom in two hours")
+        self.qapp.processEvents()
+        text = widget.toPlainText()
+        self.assertEqual([text[s:e] for s, e in widget.matched_spans], ["in two hours"])
+        widget.deleteLater()
+
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 signature test")
     def test_win32_api_signatures_are_64bit_safe(self) -> None:
         import ctypes

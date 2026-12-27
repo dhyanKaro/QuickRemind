@@ -896,7 +896,8 @@ class HighlightedLineEdit(QPlainTextEdit):
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
         key = event.key()
         mods = event.modifiers()
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (mods & Qt.KeyboardModifier.ShiftModifier):
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Single-line input: Enter (even with Shift) submits instead of inserting a newline.
             self.submitted.emit()
             event.accept()
             return
