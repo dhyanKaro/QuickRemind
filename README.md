@@ -26,6 +26,7 @@ Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart** — QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Recurring reminders that stay intact** — Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
+- **Follows Windows light/dark theme automatically** — Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
 - **One clean list** — Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
 - **100% local SQLite storage** — Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades and a single-instance guard.
 
@@ -95,7 +96,7 @@ From the `quickremind` directory:
 
 ## Technical Notes
 
-- Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, modern styled controls, custom app/tray icon)
+- Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, modern styled controls, custom app/tray icon, automatic Light/Dark theme following)
 - SQLite persistence (`core.py`, WAL mode, automatic backup + migration)
 - Windows `RegisterHotKey` global shortcut (`Ctrl + Alt + Space`) and `WM_POWERBROADCAST` sleep-resume listener
 - `dateparser` fallback for uncommon date phrases (core relative/calendar/recurrence expressions parsed deterministically locally)

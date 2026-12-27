@@ -463,8 +463,7 @@ class QtUiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.qapp = _qapp()
-        if not cls.qapp.styleSheet():
-            cls.qapp.setStyleSheet(app.build_stylesheet())
+        app.apply_theme_to_app(cls.qapp, "light")
 
     def test_qt_capture_highlight_popup_and_list_flows(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -499,6 +498,9 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.assertIsNotNone(qr.due_window)
                 self.assertIn(overdue_id, qr.displayed_due_ids)
                 self.assertGreaterEqual(qr.due_window.minimumWidth(), 680)
+                # Regression: due window must not apply a local QWidget stylesheet that overrides button colors
+                self.assertEqual(qr.due_window.styleSheet(), "")
+                self.assertEqual(qr.due_window.objectName(), "pageRoot")
 
                 button_texts = [btn.text() for btn in qr.due_window.findChildren(app.QPushButton)]
                 for expected_label in ("Done", "Tomorrow", "Next Week", "Snooze 10 Minutes", "Choose Date…"):
@@ -557,6 +559,77 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.qapp.processEvents()
                 self.assertFalse(qr.list_window.isVisible())
             finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_system_theme_light_dark_follow_and_due_done_contrast(self) -> None:
+        light_css = app.build_stylesheet("light")
+        dark_css = app.build_stylesheet("dark")
+        self.assertNotEqual(light_css, dark_css)
+        self.assertIn(app.THEMES["light"]["window_bg"], light_css)
+        self.assertIn(app.THEMES["dark"]["window_bg"], dark_css)
+        self.assertIn(app.detect_system_theme(), ("light", "dark"))
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "theme.sqlite3")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                app.apply_theme_to_app(self.qapp, "light")
+                qr.theme = "light"
+                qr._theme_applied = True
+                self.qapp.processEvents()
+
+                overdue_id = store.add("Pay electricity bill", due=datetime.now() - timedelta(minutes=5))
+                qr.present_due_reminders(store.due_for_alert(datetime.now(), catch_up=True))
+                self.qapp.processEvents()
+
+                done_btn = next(
+                    b for b in qr.due_window.findChildren(app.QPushButton) if b.text() == "Done"
+                )
+                self.assertEqual(done_btn.objectName(), "primary")
+                # Render the Done button: its background must be accent blue, never white-on-white
+                btn_img = done_btn.grab().toImage()
+                self.assertGreater(btn_img.width(), 10)
+                self.assertGreater(btn_img.height(), 10)
+                sample = btn_img.pixelColor(4, btn_img.height() // 2)
+                self.assertLess(sample.red(), 120, f"Done button background looks white: {sample.name()}")
+                self.assertGreater(sample.blue(), sample.red() + 60)
+
+                # Switch to dark theme: app palette/stylesheet + inline highlight colors update
+                qr.set_theme("dark")
+                self.qapp.processEvents()
+                self.assertEqual(qr.theme, "dark")
+                self.assertIn(app.THEMES["dark"]["window_bg"], self.qapp.styleSheet())
+                self.assertEqual(
+                    self.qapp.palette().color(app.QPalette.ColorRole.Window).name().upper(),
+                    app.THEMES["dark"]["window_bg"].upper(),
+                )
+                # Open due window repaints dark too
+                due_img = qr.due_window.grab().toImage()
+                bg_px = due_img.pixelColor(2, 2).name().upper()
+                self.assertEqual(bg_px, app.THEMES["dark"]["window_bg"].upper(), f"Due window bg was {bg_px}")
+                qr._destroy_due_window()
+                self.qapp.processEvents()
+
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                cap.input.setPlainText("Check oven in 5 minutes")
+                self.qapp.processEvents()
+                self.assertEqual([cap.input.toPlainText()[s:e] for s, e in cap.input.matched_spans], ["in 5 minutes"])
+                selections = cap.input.extraSelections()
+                self.assertTrue(selections)
+                hl = selections[0].format.background().color().name().upper()
+                self.assertEqual(hl, app.THEMES["dark"]["highlight_bg"].upper())
+                qr.hide_capture()
+
+                # Switch back to light theme
+                qr.set_theme("light")
+                self.qapp.processEvents()
+                self.assertEqual(qr.theme, "light")
+                self.assertIn(app.THEMES["light"]["window_bg"], self.qapp.styleSheet())
+            finally:
+                qr.set_theme("light")
                 qr.shutdown()
                 self.qapp.processEvents()
 

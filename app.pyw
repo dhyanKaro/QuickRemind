@@ -56,6 +56,7 @@ try:
         QIcon,
         QKeySequence,
         QPainter,
+        QPalette,
         QPen,
         QColor,
         QPixmap,
@@ -191,182 +192,404 @@ def _ensure_check_image() -> str:
     return path.as_posix()
 
 
-def build_stylesheet() -> str:
+THEMES: dict[str, dict[str, str]] = {
+    "light": {
+        "window_bg": "#F3F5F8",
+        "panel_bg": "#FFFFFF",
+        "panel_border": "#DCE2EA",
+        "header_border": "#E1E7EE",
+        "card_bg": "#FFFFFF",
+        "card_border": "#DCE2EA",
+        "overdue_bg": "#FFF7F6",
+        "overdue_border": "#F0BBB8",
+        "completed_bg": "#F7F9FB",
+        "completed_border": "#E3E8EF",
+        "capture_bg": "#FFFFFF",
+        "capture_border": "#D4DCE6",
+        "text_primary": "#16202B",
+        "text_title": "#14202C",
+        "text_secondary": "#64717F",
+        "text_muted": "#697583",
+        "text_hint": "#6C7886",
+        "text_completed": "#7E8A97",
+        "accent": "#1D5FA7",
+        "accent_hover": "#174E8A",
+        "accent_pressed": "#123F70",
+        "accent_border": "#18528F",
+        "recur": "#1D5FA7",
+        "overdue_text": "#B42318",
+        "preview_ok": "#0F4C89",
+        "preview_muted": "#6C7886",
+        "preview_error": "#B42318",
+        "btn_bg": "#EEF1F5",
+        "btn_bg_hover": "#E2E8F0",
+        "btn_bg_pressed": "#D5DEE8",
+        "btn_border": "#D6DDE6",
+        "btn_text": "#1A2633",
+        "btn_disabled_text": "#98A4B1",
+        "danger_bg": "#FDF2F2",
+        "danger_hover": "#F8E1E1",
+        "danger_border": "#F0C9C9",
+        "chip_bg": "#F1F4F8",
+        "chip_hover": "#E4ECF5",
+        "chip_border": "#DCE2EA",
+        "chip_hover_border": "#BFD0E3",
+        "chip_text": "#344354",
+        "input_bg": "#FAFBFD",
+        "input_focus_bg": "#FFFFFF",
+        "input_border": "#CBD4DF",
+        "input_text": "#16202B",
+        "selection_bg": "#BBD8F8",
+        "selection_text": "#0D2237",
+        "placeholder": "#8492A2",
+        "checkbox_text": "#3F4C5B",
+        "checkbox_bg": "#FFFFFF",
+        "checkbox_border": "#B6C1CE",
+        "scroll_handle": "#C4CDD8",
+        "scroll_handle_hover": "#9CA9B8",
+        "menu_bg": "#FFFFFF",
+        "menu_border": "#D7DEE7",
+        "menu_item_text": "#16202B",
+        "menu_selected_bg": "#E8F1FC",
+        "menu_selected_text": "#0F477F",
+        "menu_separator": "#E3E8EF",
+        "tooltip_bg": "#1D2733",
+        "tooltip_text": "#FFFFFF",
+        "tooltip_border": "#334152",
+        "highlight_bg": "#D5E7FF",
+        "highlight_fg": "#0A4A8F",
+    },
+    "dark": {
+        "window_bg": "#12171D",
+        "panel_bg": "#171D25",
+        "panel_border": "#2B3644",
+        "header_border": "#27313E",
+        "card_bg": "#1B222C",
+        "card_border": "#2E3A48",
+        "overdue_bg": "#2A1A1A",
+        "overdue_border": "#6A302D",
+        "completed_bg": "#161C24",
+        "completed_border": "#28323F",
+        "capture_bg": "#1B222C",
+        "capture_border": "#34465A",
+        "text_primary": "#E8EDF3",
+        "text_title": "#F1F5F9",
+        "text_secondary": "#A7B3C2",
+        "text_muted": "#8E9BAA",
+        "text_hint": "#8E9BAA",
+        "text_completed": "#7C8998",
+        "accent": "#2F74D0",
+        "accent_hover": "#3D84E2",
+        "accent_pressed": "#2863C4",
+        "accent_border": "#5B9BFF",
+        "recur": "#7CC0FF",
+        "overdue_text": "#FF8A80",
+        "preview_ok": "#7CC0FF",
+        "preview_muted": "#8E9BAA",
+        "preview_error": "#FF8A80",
+        "btn_bg": "#232C38",
+        "btn_bg_hover": "#2C3745",
+        "btn_bg_pressed": "#364457",
+        "btn_border": "#364352",
+        "btn_text": "#E8EDF3",
+        "btn_disabled_text": "#667586",
+        "danger_bg": "#33201F",
+        "danger_hover": "#432827",
+        "danger_border": "#6B3835",
+        "chip_bg": "#222B36",
+        "chip_hover": "#2C3846",
+        "chip_border": "#344252",
+        "chip_hover_border": "#4A5D72",
+        "chip_text": "#C7D2DE",
+        "input_bg": "#121820",
+        "input_focus_bg": "#0E141B",
+        "input_border": "#3A4758",
+        "input_text": "#E8EDF3",
+        "selection_bg": "#2F5E9A",
+        "selection_text": "#FFFFFF",
+        "placeholder": "#728193",
+        "checkbox_text": "#C3CEDB",
+        "checkbox_bg": "#121820",
+        "checkbox_border": "#4B596B",
+        "scroll_handle": "#3A4758",
+        "scroll_handle_hover": "#536379",
+        "menu_bg": "#1B222C",
+        "menu_border": "#34414F",
+        "menu_item_text": "#E8EDF3",
+        "menu_selected_bg": "#284566",
+        "menu_selected_text": "#FFFFFF",
+        "menu_separator": "#2E3A48",
+        "tooltip_bg": "#0B1016",
+        "tooltip_text": "#F1F5F9",
+        "tooltip_border": "#3A4758",
+        "highlight_bg": "#24456E",
+        "highlight_fg": "#BBDDFF",
+    },
+}
+
+ACTIVE_THEME_NAME = "light"
+
+
+def _theme(theme_name: str) -> dict[str, str]:
+    return THEMES["dark" if theme_name == "dark" else "light"]
+
+
+def detect_system_theme() -> str:
+    """Detect the current Windows light/dark app theme (falls back to Qt's color scheme)."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                return "light" if int(value) != 0 else "dark"
+        except Exception:
+            pass
+    try:
+        scheme = QGuiApplication.styleHints().colorScheme()
+        if scheme == Qt.ColorScheme.Dark:
+            return "dark"
+        if scheme == Qt.ColorScheme.Light:
+            return "light"
+    except Exception:
+        pass
+    return "light"
+
+
+def build_palette(theme_name: str = "light") -> QPalette:
+    t = _theme(theme_name)
+    pal = QPalette()
+    role_colors = (
+        (QPalette.ColorRole.Window, t["window_bg"]),
+        (QPalette.ColorRole.WindowText, t["text_primary"]),
+        (QPalette.ColorRole.Base, t["input_bg"]),
+        (QPalette.ColorRole.AlternateBase, t["panel_bg"]),
+        (QPalette.ColorRole.ToolTipBase, t["tooltip_bg"]),
+        (QPalette.ColorRole.ToolTipText, t["tooltip_text"]),
+        (QPalette.ColorRole.Text, t["text_primary"]),
+        (QPalette.ColorRole.Button, t["btn_bg"]),
+        (QPalette.ColorRole.ButtonText, t["btn_text"]),
+        (QPalette.ColorRole.BrightText, "#FFFFFF"),
+        (QPalette.ColorRole.Highlight, t["accent"]),
+        (QPalette.ColorRole.HighlightedText, "#FFFFFF"),
+        (QPalette.ColorRole.PlaceholderText, t["placeholder"]),
+        (QPalette.ColorRole.Link, t["recur"]),
+        (QPalette.ColorRole.Mid, t["btn_border"]),
+        (QPalette.ColorRole.Dark, t["window_bg"]),
+        (QPalette.ColorRole.Light, t["panel_bg"]),
+    )
+    for role, color in role_colors:
+        pal.setColor(role, QColor(color))
+    return pal
+
+
+def build_stylesheet(theme_name: str = "light") -> str:
     check_url = _ensure_check_image()
+    t = _theme(theme_name)
     return f"""
     QWidget {{
-        color: #16202B;
+        color: {t['text_primary']};
         font-family: "Segoe UI Variable", "Segoe UI";
         font-size: 13px;
     }}
-    QMainWindow, QDialog, QWidget#pageRoot {{
-        background: #F3F5F8;
+    QMainWindow, QDialog, QMessageBox, QWidget#pageRoot {{
+        background: {t['window_bg']};
+    }}
+    QMessageBox QLabel {{
+        color: {t['text_primary']};
+        background: transparent;
     }}
     QMenu {{
-        background: #FFFFFF;
-        border: 1px solid #D7DEE7;
+        background: {t['menu_bg']};
+        border: 1px solid {t['menu_border']};
         border-radius: 8px;
         padding: 6px;
     }}
     QMenu::item {{
         padding: 7px 22px 7px 12px;
         border-radius: 5px;
-        color: #16202B;
+        color: {t['menu_item_text']};
+        background: transparent;
     }}
     QMenu::item:selected {{
-        background: #E8F1FC;
-        color: #0F477F;
+        background: {t['menu_selected_bg']};
+        color: {t['menu_selected_text']};
     }}
     QMenu::separator {{
         height: 1px;
-        background: #E3E8EF;
+        background: {t['menu_separator']};
         margin: 5px 6px;
     }}
     QFrame#captureCard {{
-        background: #FFFFFF;
-        border: 1px solid #D4DCE6;
+        background: {t['capture_bg']};
+        border: 1px solid {t['capture_border']};
         border-radius: 14px;
     }}
     QFrame#card {{
-        background: #FFFFFF;
-        border: 1px solid #DCE2EA;
+        background: {t['card_bg']};
+        border: 1px solid {t['card_border']};
         border-radius: 10px;
     }}
     QFrame#overdueCard {{
-        background: #FFF7F6;
-        border: 1px solid #F0BBB8;
+        background: {t['overdue_bg']};
+        border: 1px solid {t['overdue_border']};
         border-radius: 10px;
     }}
     QFrame#completedCard {{
-        background: #F7F9FB;
-        border: 1px solid #E3E8EF;
+        background: {t['completed_bg']};
+        border: 1px solid {t['completed_border']};
         border-radius: 10px;
     }}
     QFrame#headerPanel {{
-        background: #FFFFFF;
-        border-bottom: 1px solid #E1E7EE;
+        background: {t['panel_bg']};
+        border-bottom: 1px solid {t['header_border']};
     }}
     QFrame#addPanel {{
-        background: #FFFFFF;
-        border: 1px solid #DCE2EA;
+        background: {t['panel_bg']};
+        border: 1px solid {t['panel_border']};
         border-radius: 12px;
+    }}
+    QWidget#transparentPane {{
+        background: transparent;
+    }}
+    QLabel {{
+        background: transparent;
     }}
     QLabel#appTitle {{
         font-size: 17px;
         font-weight: 700;
-        color: #14202C;
+        color: {t['text_title']};
     }}
     QLabel#captureTitle {{
         font-size: 12px;
         font-weight: 700;
-        color: #1D5FA7;
+        color: {t['recur']};
     }}
     QLabel#sectionTitle {{
         font-size: 13px;
         font-weight: 700;
-        color: #1A2633;
+        color: {t['text_primary']};
     }}
     QLabel#muted {{
-        color: #697583;
+        color: {t['text_muted']};
         font-size: 12px;
     }}
     QLabel#hint {{
-        color: #6C7886;
+        color: {t['text_hint']};
         font-size: 12px;
     }}
     QLabel#cardTitle {{
         font-size: 14px;
-        color: #16202B;
+        color: {t['text_title']};
     }}
     QLabel#cardTitleOverdue {{
         font-size: 14px;
         font-weight: 700;
-        color: #16202B;
+        color: {t['text_title']};
     }}
     QLabel#cardMeta {{
         font-size: 12px;
-        color: #64717F;
+        color: {t['text_secondary']};
     }}
     QLabel#cardMetaOverdue {{
         font-size: 12px;
         font-weight: 600;
-        color: #B42318;
+        color: {t['overdue_text']};
     }}
     QLabel#cardMetaRecur {{
         font-size: 12px;
-        color: #1D5FA7;
+        color: {t['recur']};
     }}
     QLabel#completedTitle {{
         font-size: 13px;
-        color: #7E8A97;
+        color: {t['text_completed']};
     }}
     QLabel#previewOk {{
         font-size: 12px;
         font-weight: 600;
-        color: #0F4C89;
+        color: {t['preview_ok']};
     }}
     QLabel#previewMuted {{
         font-size: 12px;
-        color: #6C7886;
+        color: {t['preview_muted']};
     }}
     QLabel#previewError {{
         font-size: 12px;
         font-weight: 600;
-        color: #B42318;
+        color: {t['preview_error']};
     }}
     QPushButton {{
-        background: #EEF1F5;
-        border: 1px solid #D6DDE6;
+        background: {t['btn_bg']};
+        border: 1px solid {t['btn_border']};
         border-radius: 7px;
         padding: 6px 12px;
-        color: #1A2633;
+        color: {t['btn_text']};
         font-size: 12px;
     }}
     QPushButton:hover {{
-        background: #E2E8F0;
+        background: {t['btn_bg_hover']};
     }}
     QPushButton:pressed {{
-        background: #D5DEE8;
+        background: {t['btn_bg_pressed']};
     }}
     QPushButton:focus {{
         outline: none;
-        border: 1px solid #1D5FA7;
+        border: 1px solid {t['accent_border']};
     }}
     QPushButton:disabled {{
-        color: #98A4B1;
-        background: #F3F5F8;
+        color: {t['btn_disabled_text']};
+        background: {t['btn_bg']};
     }}
     QPushButton#primary {{
-        background: #1D5FA7;
-        border: 1px solid #18528F;
+        background: {t['accent']};
+        border: 1px solid {t['accent_border']};
         color: #FFFFFF;
         font-weight: 600;
     }}
     QPushButton#primary:hover {{
-        background: #174E8A;
+        background: {t['accent_hover']};
     }}
     QPushButton#primary:pressed {{
-        background: #123F70;
+        background: {t['accent_pressed']};
+    }}
+    QPushButton#primary:disabled {{
+        background: {t['btn_bg']};
+        color: {t['btn_disabled_text']};
+        border: 1px solid {t['btn_border']};
     }}
     QPushButton#danger {{
-        background: #FDF2F2;
-        border: 1px solid #F0C9C9;
-        color: #B42318;
+        background: {t['danger_bg']};
+        border: 1px solid {t['danger_border']};
+        color: {t['overdue_text']};
     }}
     QPushButton#danger:hover {{
-        background: #F8E1E1;
+        background: {t['danger_hover']};
+    }}
+    QPushButton#dangerCompact {{
+        background: {t['danger_bg']};
+        border: 1px solid {t['danger_border']};
+        color: {t['overdue_text']};
+        padding: 4px 9px;
+        font-size: 12px;
+        border-radius: 6px;
+    }}
+    QPushButton#dangerCompact:hover {{
+        background: {t['danger_hover']};
     }}
     QPushButton#chip {{
-        background: #F1F4F8;
-        border: 1px solid #DCE2EA;
+        background: {t['chip_bg']};
+        border: 1px solid {t['chip_border']};
         border-radius: 13px;
         padding: 4px 10px;
         font-size: 11px;
-        color: #344354;
+        color: {t['chip_text']};
     }}
     QPushButton#chip:hover {{
-        background: #E4ECF5;
-        border-color: #BFD0E3;
+        background: {t['chip_hover']};
+        border-color: {t['chip_hover_border']};
     }}
     QPushButton#rowAction {{
         padding: 4px 9px;
@@ -374,8 +597,8 @@ def build_stylesheet() -> str:
         border-radius: 6px;
     }}
     QPushButton#primaryCompact {{
-        background: #1D5FA7;
-        border: 1px solid #18528F;
+        background: {t['accent']};
+        border: 1px solid {t['accent_border']};
         color: #FFFFFF;
         font-weight: 600;
         padding: 4px 10px;
@@ -383,29 +606,34 @@ def build_stylesheet() -> str:
         border-radius: 6px;
     }}
     QPushButton#primaryCompact:hover {{
-        background: #174E8A;
+        background: {t['accent_hover']};
+    }}
+    QPushButton#primaryCompact:pressed {{
+        background: {t['accent_pressed']};
     }}
     QLineEdit {{
-        background: #FAFBFD;
-        border: 1px solid #CBD4DF;
+        background: {t['input_bg']};
+        border: 1px solid {t['input_border']};
         border-radius: 8px;
         padding: 7px 10px;
-        selection-background-color: #BBD8F8;
-        selection-color: #0D2237;
+        color: {t['input_text']};
+        selection-background-color: {t['selection_bg']};
+        selection-color: {t['selection_text']};
     }}
     QLineEdit:focus {{
-        border: 1px solid #1D5FA7;
-        background: #FFFFFF;
+        border: 1px solid {t['accent_border']};
+        background: {t['input_focus_bg']};
     }}
     QPlainTextEdit {{
         background: transparent;
         border: none;
-        selection-background-color: #BBD8F8;
-        selection-color: #0D2237;
+        color: {t['input_text']};
+        selection-background-color: {t['selection_bg']};
+        selection-color: {t['selection_text']};
     }}
     QCheckBox {{
         spacing: 8px;
-        color: #3F4C5B;
+        color: {t['checkbox_text']};
         font-size: 12px;
         background: transparent;
     }}
@@ -413,15 +641,15 @@ def build_stylesheet() -> str:
         width: 18px;
         height: 18px;
         border-radius: 5px;
-        border: 1px solid #B6C1CE;
-        background: #FFFFFF;
+        border: 1px solid {t['checkbox_border']};
+        background: {t['checkbox_bg']};
     }}
     QCheckBox::indicator:hover {{
-        border: 1px solid #1D5FA7;
+        border: 1px solid {t['accent_border']};
     }}
     QCheckBox::indicator:checked {{
-        background: #1D5FA7;
-        border: 1px solid #1D5FA7;
+        background: {t['accent']};
+        border: 1px solid {t['accent_border']};
         image: url("{check_url}");
     }}
     QScrollArea {{
@@ -437,12 +665,12 @@ def build_stylesheet() -> str:
         margin: 2px 1px 2px 1px;
     }}
     QScrollBar::handle:vertical {{
-        background: #C4CDD8;
+        background: {t['scroll_handle']};
         border-radius: 4px;
         min-height: 28px;
     }}
     QScrollBar::handle:vertical:hover {{
-        background: #9CA9B8;
+        background: {t['scroll_handle_hover']};
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
         height: 0px;
@@ -451,14 +679,22 @@ def build_stylesheet() -> str:
         background: transparent;
     }}
     QToolTip {{
-        background: #1D2733;
-        color: #FFFFFF;
-        border: 1px solid #334152;
+        background: {t['tooltip_bg']};
+        color: {t['tooltip_text']};
+        border: 1px solid {t['tooltip_border']};
         padding: 5px 8px;
         border-radius: 5px;
         font-size: 12px;
     }}
     """
+
+
+def apply_theme_to_app(app, theme_name: str = "light") -> None:
+    global ACTIVE_THEME_NAME
+    normalized = "dark" if theme_name == "dark" else "light"
+    ACTIVE_THEME_NAME = normalized
+    app.setPalette(build_palette(normalized))
+    app.setStyleSheet(build_stylesheet(normalized))
 
 
 def force_foreground_hwnd(hwnd: int) -> None:
@@ -599,9 +835,10 @@ class HighlightedLineEdit(QPlainTextEdit):
                 spans = ()
         self.matched_spans = spans
         selections = []
+        theme = _theme(ACTIVE_THEME_NAME)
         fmt = QTextCharFormat()
-        fmt.setBackground(QColor("#D5E7FF"))
-        fmt.setForeground(QColor("#0A4A8F"))
+        fmt.setBackground(QColor(theme["highlight_bg"]))
+        fmt.setForeground(QColor(theme["highlight_fg"]))
         fmt.setFontWeight(QFont.Weight.DemiBold)
         doc = self.document()
         for s, e in spans:
@@ -1076,6 +1313,8 @@ class QuickRemindApp(QObject):
     def __init__(self, store: Optional[ReminderStore] = None, start_services: bool = True):
         super().__init__()
         self.store = store or ReminderStore(DB_PATH)
+        self.theme = detect_system_theme()
+        self._theme_applied = False
 
         self._shutting_down = False
         self.capture_window: Optional[QuickCaptureWindow] = None
@@ -1108,11 +1347,44 @@ class QuickRemindApp(QObject):
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._poll)
 
+        try:
+            QGuiApplication.styleHints().colorSchemeChanged.connect(self._on_system_color_scheme_changed)
+        except Exception:
+            pass
+
         if start_services:
             self._start_win32_message_host()
             self._start_tray()
             self._poll_timer.start(POLL_INTERVAL_MS)
             QTimer.singleShot(300, lambda: self._check_due(catch_up=True))
+
+    # --- System theme (light/dark) following ---
+
+    def _on_system_color_scheme_changed(self, *_args) -> None:
+        self._sync_system_theme()
+
+    def _sync_system_theme(self) -> None:
+        current = detect_system_theme()
+        if current != self.theme or not self._theme_applied:
+            self.set_theme(current)
+
+    def set_theme(self, theme_name: str) -> None:
+        normalized = "dark" if theme_name == "dark" else "light"
+        if normalized == self.theme and self._theme_applied:
+            return
+        self.theme = normalized
+        self._theme_applied = True
+        app = QApplication.instance()
+        if app is None:
+            return
+        apply_theme_to_app(app, normalized)
+        # Re-apply inline highlight colors on any open natural-language inputs
+        for widget in app.allWidgets():
+            if isinstance(widget, HighlightedLineEdit):
+                widget._refresh_highlights()
+        # Refresh open list cards so any inline-styled/stateful widgets stay consistent
+        if self.list_window is not None and self.list_window.isVisible():
+            self.refresh_list_window()
 
     # --- Win32 Global Hotkey, Sleep/Resume & Single-Instance IPC ---
 
@@ -1326,6 +1598,7 @@ class QuickRemindApp(QObject):
     def _poll(self) -> None:
         if self._shutting_down:
             return
+        self._sync_system_theme()
         now_mono = time_mod.monotonic()
         elapsed = now_mono - self._last_poll_monotonic
         self._last_poll_monotonic = now_mono
@@ -1481,7 +1754,7 @@ class QuickRemindApp(QObject):
         )
         win.setMinimumWidth(680)
         win.setMinimumHeight(245)
-        win.setStyleSheet("QWidget { background: #F3F5F8; }")
+        win.setObjectName("pageRoot")
         win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
 
         self.due_root_layout = QVBoxLayout(win)
@@ -1502,7 +1775,7 @@ class QuickRemindApp(QObject):
         self.due_scroll.setWidgetResizable(True)
         self.due_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.due_content = QWidget()
-        self.due_content.setStyleSheet("background: transparent;")
+        self.due_content.setObjectName("transparentPane")
         self.due_cards_layout = QVBoxLayout(self.due_content)
         self.due_cards_layout.setContentsMargins(0, 0, 4, 0)
         self.due_cards_layout.setSpacing(8)
@@ -1969,9 +2242,7 @@ class QuickRemindApp(QObject):
             edit_btn.clicked.connect(lambda _c=False, r=row: self._edit_from_list(r))
             btn_col.addWidget(edit_btn)
 
-        delete_btn = make_button("Delete", "danger", card)
-        delete_btn.setObjectName("danger")
-        delete_btn.setStyleSheet("padding: 4px 9px; font-size: 12px; border-radius: 6px;")
+        delete_btn = make_button("Delete", "dangerCompact", card)
         delete_btn.clicked.connect(lambda _c=False, r=row: self._delete_from_list(r))
         btn_col.addWidget(delete_btn)
 
@@ -2145,9 +2416,12 @@ def main() -> None:
     app.setWindowIcon(get_app_icon(False))
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))
-    app.setStyleSheet(build_stylesheet())
+    initial_theme = detect_system_theme()
+    apply_theme_to_app(app, initial_theme)
 
     qr = QuickRemindApp(store=None, start_services=True)
+    qr.theme = initial_theme
+    qr._theme_applied = True
     app._quickremind = qr  # type: ignore[attr-defined]  # keep a strong reference
 
     if want_capture:

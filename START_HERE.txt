@@ -26,4 +26,5 @@ QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choos
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon (or press Ctrl + L in Quick Capture) to open your list.
+QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).
