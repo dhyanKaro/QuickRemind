@@ -1,28 +1,21 @@
-"""QuickRemind: a tiny, local-first Windows 11 personal reminder utility.
+"""QuickRemind: a tiny, local-first Windows 11 personal reminder utility (Qt UI).
 
 Press Ctrl + Alt + Space anywhere to capture an entry with optional natural-language
-dates or recurring schedules. Stores everything locally in SQLite and reliably catches
-up on overdue reminders after laptop sleep or restart.
+dates or recurring schedules. Stored locally in SQLite; reliably catches up on overdue
+reminders after laptop sleep or restart.
 """
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
-import os
-import queue
-import sqlite3
 import sys
 import threading
 import time as time_mod
 import traceback
-from datetime import datetime, time, timedelta
+from ctypes import wintypes
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-import tkinter as tk
-from tkinter import messagebox
-
-# Ensure sibling module imports work whether launched via pythonw app.pyw or imported by tests
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
@@ -36,27 +29,78 @@ from core import (  # noqa: E402
     ParsedEntry,
     RecurrenceRule,
     ReminderStore,
-    add_months,
-    format_clock_time,
     format_due_datetime,
     log_error,
     parse_date_input,
     parse_entry,
-    parse_number,
-    parse_reminder,
 )
 
 try:
-    import pystray
-    from PIL import Image, ImageDraw
-except Exception as exc:  # pragma: no cover
-    pystray = None
-    Image = ImageDraw = None
-    TRAY_IMPORT_ERROR: Optional[Exception] = exc
-else:
-    TRAY_IMPORT_ERROR = None
+    from PySide6.QtCore import (
+        QEvent,
+        QPoint,
+        QPointF,
+        QRectF,
+        QSize,
+        Qt,
+        QTimer,
+        Signal,
+        QObject,
+    )
+    from PySide6.QtGui import (
+        QAction,
+        QCursor,
+        QFont,
+        QFontMetrics,
+        QGuiApplication,
+        QIcon,
+        QKeySequence,
+        QPainter,
+        QPen,
+        QColor,
+        QPixmap,
+        QShortcut,
+        QTextCharFormat,
+        QTextCursor,
+        QTextOption,
+    )
+    from PySide6.QtWidgets import (
+        QApplication,
+        QCheckBox,
+        QDialog,
+        QFrame,
+        QGraphicsDropShadowEffect,
+        QHBoxLayout,
+        QLabel,
+        QLineEdit,
+        QMainWindow,
+        QMenu,
+        QMessageBox,
+        QPlainTextEdit,
+        QPushButton,
+        QScrollArea,
+        QSizeGrip,
+        QSizePolicy,
+        QSystemTrayIcon,
+        QTextEdit,
+        QVBoxLayout,
+        QWidget,
+    )
+except Exception as _qt_exc:  # pragma: no cover
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            f"QuickRemind is missing required packages (PySide6).\n\nRun install.bat again.\n\n{_qt_exc}",
+            "QuickRemind",
+            0x10,
+        )
+    finally:
+        raise SystemExit(1)
 
-# Win32 constants
+# ---------------------------------------------------------------------------
+# Win32 constants & helpers
+# ---------------------------------------------------------------------------
+
 HOTKEY_ID = 0x5142
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -76,213 +120,698 @@ ERROR_ALREADY_EXISTS = 183
 
 MSG_WINDOW_CLASS = "QuickRemindWin32MessageHost"
 SINGLETON_MUTEX_NAME = "Local\\QuickRemindSingletonMutex_v2"
+APP_USER_MODEL_ID = "QuickRemind.App.0.3"
 
 POLL_INTERVAL_MS = 2000
 SLEEP_GAP_THRESHOLD_SECONDS = 25.0
 
-# Minimal native-inspired light palette
-BG_WINDOW = "#F4F6F8"
-BG_CARD = "#FFFFFF"
-BG_OVERDUE = "#FFF7F6"
-BG_ACCENT = "#1D5FA7"
-BG_ACCENT_HOVER = "#174E8A"
-BG_SUBTLE_BTN = "#EEF1F5"
-BG_SUBTLE_HOVER = "#E1E6ED"
-BORDER_LIGHT = "#DCE1E8"
-BORDER_OVERDUE = "#F2B8B5"
-TEXT_PRIMARY = "#151D26"
-TEXT_SECONDARY = "#5A6675"
-TEXT_MUTED = "#7B8794"
-TEXT_OVERDUE = "#B42318"
-TEXT_RECUR = "#1D5FA7"
+# ---------------------------------------------------------------------------
+# Theme & icon helpers
+# ---------------------------------------------------------------------------
+
+_ICON_CACHE: dict[bool, QIcon] = {}
+_CHECK_IMAGE_PATH: Optional[Path] = None
 
 
-def enable_high_dpi() -> None:
-    """Enable sharp Per-Monitor v2 DPI scaling on Windows 11."""
-    if sys.platform != "win32":
+def make_clock_pixmap(size: int, overdue: bool = False) -> QPixmap:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pad = max(1.0, size * 0.10)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#B42318" if overdue else "#1D5FA7"))
+    p.drawRoundedRect(QRectF(pad, pad, size - 2 * pad, size - 2 * pad), size * 0.22, size * 0.22)
+
+    pen = QPen(QColor("#FFFFFF"))
+    pen.setWidthF(max(1.2, size / 13.0))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    m = size * 0.25
+    p.drawEllipse(QRectF(m, m, size - 2 * m, size - 2 * m))
+    cx = cy = size / 2.0
+    p.drawLine(QPointF(cx, cy), QPointF(cx, cy - size * 0.16))
+    p.drawLine(QPointF(cx, cy), QPointF(cx + size * 0.12, cy + size * 0.07))
+    p.end()
+    return pm
+
+
+def get_app_icon(overdue: bool = False) -> QIcon:
+    icon = _ICON_CACHE.get(overdue)
+    if icon is None:
+        icon = QIcon()
+        for s in (16, 20, 24, 32, 48, 64, 128):
+            icon.addPixmap(make_clock_pixmap(s, overdue))
+        _ICON_CACHE[overdue] = icon
+    return icon
+
+
+def _ensure_check_image() -> str:
+    """Generate a crisp white checkmark PNG used by the styled Qt checkbox indicator."""
+    global _CHECK_IMAGE_PATH
+    if _CHECK_IMAGE_PATH is not None and _CHECK_IMAGE_PATH.exists():
+        return _CHECK_IMAGE_PATH.as_posix()
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    path = APP_DIR / "qt-check.png"
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(QColor("#FFFFFF"))
+    pen.setWidthF(4.2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.drawLine(QPointF(6.5, 16.8), QPointF(13.0, 23.2))
+    p.drawLine(QPointF(13.0, 23.2), QPointF(25.0, 9.0))
+    p.end()
+    pm.save(str(path), "PNG")
+    _CHECK_IMAGE_PATH = path
+    return path.as_posix()
+
+
+def build_stylesheet() -> str:
+    check_url = _ensure_check_image()
+    return f"""
+    QWidget {{
+        color: #16202B;
+        font-family: "Segoe UI Variable", "Segoe UI";
+        font-size: 13px;
+    }}
+    QMainWindow, QDialog, QWidget#pageRoot {{
+        background: #F3F5F8;
+    }}
+    QMenu {{
+        background: #FFFFFF;
+        border: 1px solid #D7DEE7;
+        border-radius: 8px;
+        padding: 6px;
+    }}
+    QMenu::item {{
+        padding: 7px 22px 7px 12px;
+        border-radius: 5px;
+        color: #16202B;
+    }}
+    QMenu::item:selected {{
+        background: #E8F1FC;
+        color: #0F477F;
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: #E3E8EF;
+        margin: 5px 6px;
+    }}
+    QFrame#captureCard {{
+        background: #FFFFFF;
+        border: 1px solid #D4DCE6;
+        border-radius: 14px;
+    }}
+    QFrame#card {{
+        background: #FFFFFF;
+        border: 1px solid #DCE2EA;
+        border-radius: 10px;
+    }}
+    QFrame#overdueCard {{
+        background: #FFF7F6;
+        border: 1px solid #F0BBB8;
+        border-radius: 10px;
+    }}
+    QFrame#completedCard {{
+        background: #F7F9FB;
+        border: 1px solid #E3E8EF;
+        border-radius: 10px;
+    }}
+    QFrame#headerPanel {{
+        background: #FFFFFF;
+        border-bottom: 1px solid #E1E7EE;
+    }}
+    QFrame#addPanel {{
+        background: #FFFFFF;
+        border: 1px solid #DCE2EA;
+        border-radius: 12px;
+    }}
+    QLabel#appTitle {{
+        font-size: 17px;
+        font-weight: 700;
+        color: #14202C;
+    }}
+    QLabel#captureTitle {{
+        font-size: 12px;
+        font-weight: 700;
+        color: #1D5FA7;
+    }}
+    QLabel#sectionTitle {{
+        font-size: 13px;
+        font-weight: 700;
+        color: #1A2633;
+    }}
+    QLabel#muted {{
+        color: #697583;
+        font-size: 12px;
+    }}
+    QLabel#hint {{
+        color: #6C7886;
+        font-size: 12px;
+    }}
+    QLabel#cardTitle {{
+        font-size: 14px;
+        color: #16202B;
+    }}
+    QLabel#cardTitleOverdue {{
+        font-size: 14px;
+        font-weight: 700;
+        color: #16202B;
+    }}
+    QLabel#cardMeta {{
+        font-size: 12px;
+        color: #64717F;
+    }}
+    QLabel#cardMetaOverdue {{
+        font-size: 12px;
+        font-weight: 600;
+        color: #B42318;
+    }}
+    QLabel#cardMetaRecur {{
+        font-size: 12px;
+        color: #1D5FA7;
+    }}
+    QLabel#completedTitle {{
+        font-size: 13px;
+        color: #7E8A97;
+    }}
+    QLabel#previewOk {{
+        font-size: 12px;
+        font-weight: 600;
+        color: #0F4C89;
+    }}
+    QLabel#previewMuted {{
+        font-size: 12px;
+        color: #6C7886;
+    }}
+    QLabel#previewError {{
+        font-size: 12px;
+        font-weight: 600;
+        color: #B42318;
+    }}
+    QPushButton {{
+        background: #EEF1F5;
+        border: 1px solid #D6DDE6;
+        border-radius: 7px;
+        padding: 6px 12px;
+        color: #1A2633;
+        font-size: 12px;
+    }}
+    QPushButton:hover {{
+        background: #E2E8F0;
+    }}
+    QPushButton:pressed {{
+        background: #D5DEE8;
+    }}
+    QPushButton:focus {{
+        outline: none;
+        border: 1px solid #1D5FA7;
+    }}
+    QPushButton:disabled {{
+        color: #98A4B1;
+        background: #F3F5F8;
+    }}
+    QPushButton#primary {{
+        background: #1D5FA7;
+        border: 1px solid #18528F;
+        color: #FFFFFF;
+        font-weight: 600;
+    }}
+    QPushButton#primary:hover {{
+        background: #174E8A;
+    }}
+    QPushButton#primary:pressed {{
+        background: #123F70;
+    }}
+    QPushButton#danger {{
+        background: #FDF2F2;
+        border: 1px solid #F0C9C9;
+        color: #B42318;
+    }}
+    QPushButton#danger:hover {{
+        background: #F8E1E1;
+    }}
+    QPushButton#chip {{
+        background: #F1F4F8;
+        border: 1px solid #DCE2EA;
+        border-radius: 13px;
+        padding: 4px 10px;
+        font-size: 11px;
+        color: #344354;
+    }}
+    QPushButton#chip:hover {{
+        background: #E4ECF5;
+        border-color: #BFD0E3;
+    }}
+    QPushButton#rowAction {{
+        padding: 4px 9px;
+        font-size: 12px;
+        border-radius: 6px;
+    }}
+    QPushButton#primaryCompact {{
+        background: #1D5FA7;
+        border: 1px solid #18528F;
+        color: #FFFFFF;
+        font-weight: 600;
+        padding: 4px 10px;
+        font-size: 12px;
+        border-radius: 6px;
+    }}
+    QPushButton#primaryCompact:hover {{
+        background: #174E8A;
+    }}
+    QLineEdit {{
+        background: #FAFBFD;
+        border: 1px solid #CBD4DF;
+        border-radius: 8px;
+        padding: 7px 10px;
+        selection-background-color: #BBD8F8;
+        selection-color: #0D2237;
+    }}
+    QLineEdit:focus {{
+        border: 1px solid #1D5FA7;
+        background: #FFFFFF;
+    }}
+    QPlainTextEdit {{
+        background: transparent;
+        border: none;
+        selection-background-color: #BBD8F8;
+        selection-color: #0D2237;
+    }}
+    QCheckBox {{
+        spacing: 8px;
+        color: #3F4C5B;
+        font-size: 12px;
+        background: transparent;
+    }}
+    QCheckBox::indicator {{
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border: 1px solid #B6C1CE;
+        background: #FFFFFF;
+    }}
+    QCheckBox::indicator:hover {{
+        border: 1px solid #1D5FA7;
+    }}
+    QCheckBox::indicator:checked {{
+        background: #1D5FA7;
+        border: 1px solid #1D5FA7;
+        image: url("{check_url}");
+    }}
+    QScrollArea {{
+        border: none;
+        background: transparent;
+    }}
+    QScrollArea > QWidget > QWidget {{
+        background: transparent;
+    }}
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 11px;
+        margin: 2px 1px 2px 1px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: #C4CDD8;
+        border-radius: 4px;
+        min-height: 28px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: #9CA9B8;
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+        height: 0px;
+    }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: transparent;
+    }}
+    QToolTip {{
+        background: #1D2733;
+        color: #FFFFFF;
+        border: 1px solid #334152;
+        padding: 5px 8px;
+        border-radius: 5px;
+        font-size: 12px;
+    }}
+    """
+
+
+def force_foreground_hwnd(hwnd: int) -> None:
+    """Reliably bring a top-level window to foreground focus on Windows 11."""
+    if sys.platform != "win32" or not hwnd:
         return
     try:
-        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        return
-    except Exception:
-        pass
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        return
-    except Exception:
-        pass
-    try:
-        ctypes.windll.user32.SetProcessDPIAware()
-    except Exception:
-        pass
-
-
-def force_foreground_window(win: tk.Toplevel) -> None:
-    """Reliably bring a floating Tkinter window to foreground focus on Windows 11."""
-    win.deiconify()
-    win.lift()
-    win.attributes("-topmost", True)
-    if sys.platform == "win32":
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        fg_hwnd = user32.GetForegroundWindow()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        cur_tid = kernel32.GetCurrentThreadId()
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
         try:
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-            hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
-            fg_hwnd = user32.GetForegroundWindow()
-            fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
-            cur_tid = kernel32.GetCurrentThreadId()
-            attached = False
-            if fg_tid and fg_tid != cur_tid:
-                attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
-            try:
+            if not user32.IsWindowVisible(hwnd):
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            else:
                 user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                user32.BringWindowToTop(hwnd)
-                user32.SetForegroundWindow(hwnd)
-            finally:
-                if attached:
-                    user32.AttachThreadInput(fg_tid, cur_tid, False)
-        except Exception:
-            pass
-    try:
-        win.focus_force()
-    except tk.TclError:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(fg_tid, cur_tid, False)
+    except Exception:
         pass
 
 
-def make_flat_button(
-    parent: tk.Widget,
-    text: str,
-    command: Callable[[], None],
-    primary: bool = False,
-    danger: bool = False,
-    padx: int = 10,
-    pady: int = 4,
-    font_size: int = 9,
-) -> tk.Button:
-    if primary:
-        bg, fg, abg, afg = BG_ACCENT, "#FFFFFF", BG_ACCENT_HOVER, "#FFFFFF"
-        weight = "bold"
-    elif danger:
-        bg, fg, abg, afg = "#FDF2F2", TEXT_OVERDUE, "#F9E0DF", TEXT_OVERDUE
-        weight = "normal"
-    else:
-        bg, fg, abg, afg = BG_SUBTLE_BTN, TEXT_PRIMARY, BG_SUBTLE_HOVER, TEXT_PRIMARY
-        weight = "normal"
+def apply_contact_shadow(widget: QWidget, blur: int = 28, y_offset: int = 8, alpha: int = 75) -> None:
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setBlurRadius(blur)
+    effect.setXOffset(0)
+    effect.setYOffset(y_offset)
+    effect.setColor(QColor(10, 20, 35, alpha))
+    widget.setGraphicsEffect(effect)
 
-    btn = tk.Button(
-        parent,
-        text=text,
-        command=command,
-        bg=bg,
-        fg=fg,
-        activebackground=abg,
-        activeforeground=afg,
-        relief="flat",
-        bd=0,
-        padx=padx,
-        pady=pady,
-        cursor="hand2",
-        font=("Segoe UI", font_size, weight),
-    )
-    btn.bind("<Enter>", lambda _e: btn.configure(bg=abg))
-    btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+
+def make_icon_label(size: int = 18) -> QLabel:
+    lbl = QLabel()
+    lbl.setFixedSize(size, size)
+    lbl.setPixmap(make_clock_pixmap(size * 2, False))
+    lbl.setScaledContents(True)
+    return lbl
+
+
+def make_button(text: str, object_name: str = "", parent: Optional[QWidget] = None) -> QPushButton:
+    btn = QPushButton(text, parent)
+    if object_name:
+        btn.setObjectName(object_name)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     return btn
 
 
-def create_app_icon_image(size: int = 64, has_overdue: bool = False):
-    if Image is None or ImageDraw is None:
-        return None
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    fill = (180, 35, 24, 255) if has_overdue else (29, 95, 167, 255)
-    pad = max(4, size // 10)
-    draw.rounded_rectangle((pad, pad, size - pad, size - pad), radius=size // 5, fill=fill)
-    c_pad = size // 4
-    draw.ellipse((c_pad, c_pad, size - c_pad, size - c_pad), outline="white", width=max(2, size // 16))
-    mid = size // 2
-    draw.line(
-        (mid, c_pad + size // 10, mid, mid, mid + size // 7, mid + size // 12),
-        fill="white",
-        width=max(2, size // 16),
-    )
-    return image
+def format_due_detail(due: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """Full yet compact schedule label, e.g. 'Tomorrow · 9:00 AM' or 'Sun, Jan 3, 2027 · 9:00 AM'."""
+    if due is None:
+        return "No due date"
+    now = now or datetime.now()
+    rel = format_due_datetime(due, now=now)
+    if " at " in rel:
+        date_part, time_part = rel.rsplit(" at ", 1)
+        if date_part in ("Today", "Tomorrow", "Yesterday"):
+            return f"{date_part} · {time_part}"
+    return f"{due.strftime('%a, %b')} {due.day}, {due.year} · {due.strftime('%I:%M %p').lstrip('0')}"
 
 
-class ChooseDateDialog:
-    """Compact date & optional time picker dialog with instant natural-language + calendar date preview."""
+# ---------------------------------------------------------------------------
+# Live-highlighting single-line input (TickTick-style date/time highlighting)
+# ---------------------------------------------------------------------------
 
-    def __init__(
-        self,
-        parent: tk.Misc,
-        row: sqlite3.Row,
-        on_select: Callable[[datetime], None],
-    ):
+class HighlightedLineEdit(QPlainTextEdit):
+    """Single-line natural-language reminder input with live inline date/time/recurrence highlighting."""
+
+    submitted = Signal()
+    cancelled = Signal()
+    openListRequested = Signal()
+
+    def __init__(self, placeholder: str = "", font_size: int = 13, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setPlaceholderText(placeholder)
+        self.setTabChangesFocus(True)
+        self.setWordWrapMode(QTextOption.WrapMode.NoWrap)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setCursorWidth(2)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.document().setDocumentMargin(8)
+
+        font = QFont("Segoe UI", font_size)
+        self.setFont(font)
+        self.setFixedHeight(max(38, QFontMetrics(font).height() + 20))
+
+        self.matched_spans: tuple[tuple[int, int], ...] = ()
+        self._refreshing = False
+        self.textChanged.connect(self._refresh_highlights)
+
+    def setText(self, text: str) -> None:
+        self.setPlainText(text)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def insertFromMimeData(self, source) -> None:  # noqa: N802 (Qt override)
+        if source is not None and source.hasText():
+            single = " ".join(source.text().splitlines()).replace("\u2028", " ").replace("\u2029", " ")
+            self.insertPlainText(single)
+        else:
+            super().insertFromMimeData(source)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        key = event.key()
+        mods = event.modifiers()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (mods & Qt.KeyboardModifier.ShiftModifier):
+            self.submitted.emit()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            event.accept()
+            return
+        if key == Qt.Key.Key_L and (mods & Qt.KeyboardModifier.ControlModifier):
+            self.openListRequested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _refresh_highlights(self) -> None:
+        if self._refreshing:
+            return
+        text = self.toPlainText()
+        spans: tuple[tuple[int, int], ...] = ()
+        if text.strip():
+            try:
+                spans = parse_entry(text, now=datetime.now()).matched_spans
+            except Exception:
+                spans = ()
+        self.matched_spans = spans
+        selections = []
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor("#D5E7FF"))
+        fmt.setForeground(QColor("#0A4A8F"))
+        fmt.setFontWeight(QFont.Weight.DemiBold)
+        doc = self.document()
+        for s, e in spans:
+            if s < 0 or e > len(text) or e <= s:
+                continue
+            sel = QTextEdit.ExtraSelection()
+            cur = QTextCursor(doc)
+            cur.setPosition(s)
+            cur.setPosition(e, QTextCursor.MoveMode.KeepAnchor)
+            sel.cursor = cur
+            sel.format = fmt
+            selections.append(sel)
+        self._refreshing = True
+        try:
+            self.setExtraSelections(selections)
+        finally:
+            self._refreshing = False
+
+
+# ---------------------------------------------------------------------------
+# Floating Quick Capture window (Ctrl + Alt + Space)
+# ---------------------------------------------------------------------------
+
+class QuickCaptureWindow(QWidget):
+    submitted = Signal()
+    cancelled = Signal()
+    openListRequested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowTitle("QuickRemind")
+        self.setWindowIcon(get_app_icon(False))
+        self._drag_offset: Optional[QPoint] = None
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 20)
+        outer.setSpacing(0)
+
+        card = QFrame(self)
+        card.setObjectName("captureCard")
+        apply_contact_shadow(card, blur=30, y_offset=8, alpha=80)
+        outer.addWidget(card)
+
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 13, 18, 13)
+        layout.setSpacing(9)
+
+        header = QHBoxLayout()
+        header.setSpacing(7)
+        header.addWidget(make_icon_label(17))
+        title = QLabel("QuickRemind")
+        title.setObjectName("captureTitle")
+        header.addWidget(title)
+        header.addStretch(1)
+        hint = QLabel("Enter to save  ·  Esc to close  ·  Ctrl+L for list")
+        hint.setObjectName("hint")
+        header.addWidget(hint)
+        layout.addLayout(header)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(8)
+        self.input = HighlightedLineEdit(
+            placeholder="Call the dentist in two weeks, or type a thought…",
+            font_size=15,
+        )
+        self.input.setMinimumWidth(470)
+        input_row.addWidget(self.input, 1)
+        self.add_btn = make_button("Add", "primary", self)
+        self.add_btn.setMinimumHeight(38)
+        self.add_btn.setMinimumWidth(64)
+        input_row.addWidget(self.add_btn)
+        layout.addLayout(input_row)
+
+        self.preview_label = QLabel("Saved without a due date.")
+        self.preview_label.setObjectName("previewMuted")
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setMinimumHeight(QFontMetrics(self.preview_label.font()).height() * 2 + 4)
+        layout.addWidget(self.preview_label)
+
+        self.input.submitted.connect(self._emit_submit)
+        self.input.cancelled.connect(self.cancelled.emit)
+        self.input.openListRequested.connect(self.openListRequested.emit)
+        self.input.textChanged.connect(self._update_preview)
+        self.add_btn.clicked.connect(self._emit_submit)
+
+    def _emit_submit(self) -> None:
+        self.submitted.emit()
+
+    def _update_preview(self) -> None:
+        text = self.input.toPlainText().strip()
+        if not text:
+            self.preview_label.setText("Saved without a due date.")
+            self.preview_label.setObjectName("previewMuted")
+            self._repolish_preview()
+            return
+        try:
+            parsed = parse_entry(text, now=datetime.now())
+        except Exception as exc:
+            self.preview_label.setText(str(exc))
+            self.preview_label.setObjectName("previewError")
+            self._repolish_preview()
+            return
+
+        if parsed.due_at is None and parsed.recurrence is None:
+            self.preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
+            self.preview_label.setObjectName("previewMuted")
+        elif parsed.recurrence is not None:
+            rule = parsed.recurrence
+            self.preview_label.setText(
+                f"↻ {rule.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
+            )
+            self.preview_label.setObjectName("previewOk")
+        else:
+            self.preview_label.setText(
+                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”"
+            )
+            self.preview_label.setObjectName("previewOk")
+        self._repolish_preview()
+
+    def _repolish_preview(self) -> None:
+        self.preview_label.style().unpolish(self.preview_label)
+        self.preview_label.style().polish(self.preview_label)
+
+    def grab_keyboard_focus(self) -> None:
+        force_foreground_hwnd(int(self.winId()))
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self.grab_keyboard_focus)
+        QTimer.singleShot(60, self.grab_keyboard_focus)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
+
+# ---------------------------------------------------------------------------
+# Dialogs: Choose Date & Edit Entry
+# ---------------------------------------------------------------------------
+
+class ChooseDateDialog(QDialog):
+    def __init__(self, parent: QWidget, row, on_select: Callable[[datetime], None]):
+        super().__init__(parent)
         self.row = row
         self.on_select = on_select
-        self.current_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
-        self.fallback_time = self.current_due.time() if self.current_due else DEFAULT_REMINDER_TIME
+        current_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
+        self.fallback_time = current_due.time() if current_due else DEFAULT_REMINDER_TIME
 
-        win = tk.Toplevel(parent)
-        self.win = win
-        win.title("Choose Date")
-        win.configure(bg=BG_WINDOW)
-        win.resizable(False, False)
-        win.attributes("-topmost", True)
-        win.transient(parent if isinstance(parent, (tk.Tk, tk.Toplevel)) else None)
+        self.setWindowTitle("Choose Date")
+        self.setWindowIcon(get_app_icon(False))
+        self.setModal(True)
+        self.setMinimumWidth(540)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
 
-        outer = tk.Frame(win, bg=BG_WINDOW, padx=18, pady=15)
-        outer.pack(fill="both", expand=True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(10)
 
-        title_preview = row["title"] if len(row["title"]) <= 58 else row["title"][:55] + "…"
-        tk.Label(
-            outer,
-            text=title_preview,
-            font=("Segoe UI", 10, "bold"),
-            bg=BG_WINDOW,
-            fg=TEXT_PRIMARY,
-            anchor="w",
-        ).pack(fill="x")
+        title = row["title"] if len(row["title"]) <= 64 else row["title"][:61] + "…"
+        title_lbl = QLabel(title)
+        title_lbl.setObjectName("sectionTitle")
+        title_lbl.setWordWrap(True)
+        outer.addWidget(title_lbl)
 
-        tk.Label(
-            outer,
-            text="Enter a date and optional time (e.g. tomorrow at 2pm, next Tuesday, Dec 3, 2027-01-15 14:00):",
-            font=("Segoe UI", 9),
-            bg=BG_WINDOW,
-            fg=TEXT_SECONDARY,
-            anchor="w",
-        ).pack(fill="x", pady=(6, 4))
+        hint = QLabel(
+            "Enter a date and optional time — e.g. “tomorrow at 2pm”, “next Tuesday”, "
+            "“Dec 3”, or “2027-01-15 14:00”."
+        )
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        outer.addWidget(hint)
 
+        self.entry = QLineEdit(self)
         default_val = (
             (datetime.now().date() + timedelta(days=1)).strftime("%Y-%m-%d")
             + f" {self.fallback_time.strftime('%H:%M')}"
         )
-        self.entry = tk.Entry(
-            outer,
-            font=("Segoe UI", 11),
-            relief="solid",
-            bd=1,
-            bg="#FFFFFF",
-            fg=TEXT_PRIMARY,
-            insertbackground=TEXT_PRIMARY,
-        )
-        self.entry.pack(fill="x", ipady=5)
-        self.entry.insert(0, default_val)
-        self.entry.selection_range(0, tk.END)
+        self.entry.setText(default_val)
+        outer.addWidget(self.entry)
 
-        self.preview_var = tk.StringVar(value="")
-        self.preview_lbl = tk.Label(
-            outer,
-            textvariable=self.preview_var,
-            font=("Segoe UI", 9),
-            bg=BG_WINDOW,
-            fg=BG_ACCENT,
-            anchor="w",
-        )
-        self.preview_lbl.pack(fill="x", pady=(5, 8))
+        self.preview_label = QLabel("")
+        self.preview_label.setObjectName("previewOk")
+        self.preview_label.setWordWrap(True)
+        outer.addWidget(self.preview_label)
 
-        # Quick preset chips
-        presets = tk.Frame(outer, bg=BG_WINDOW)
-        presets.pack(fill="x", pady=(0, 10))
+        presets = QHBoxLayout()
+        presets.setSpacing(6)
         for label, expr in (
             ("Later today (+3h)", "in 3 hours"),
             ("Tomorrow 9am", "tomorrow at 9am"),
@@ -290,270 +819,315 @@ class ChooseDateDialog:
             ("Next Monday", "next Monday at 9am"),
             ("In 2 Weeks", "in 2 weeks"),
         ):
-            make_flat_button(
-                presets,
-                label,
-                command=lambda v=expr: self._set_expr(v),
-                padx=8,
-                pady=3,
-                font_size=8,
-            ).pack(side="left", padx=(0, 5))
+            chip = make_button(label, "chip", self)
+            chip.clicked.connect(lambda _checked=False, v=expr: self._set_expr(v))
+            presets.addWidget(chip)
+        presets.addStretch(1)
+        outer.addLayout(presets)
 
-        btns = tk.Frame(outer, bg=BG_WINDOW)
-        btns.pack(fill="x")
-        make_flat_button(btns, "Reschedule", self._confirm, primary=True, padx=14, pady=5).pack(side="right")
-        make_flat_button(btns, "Cancel", win.destroy, padx=12, pady=5).pack(side="right", padx=(0, 8))
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = make_button("Cancel", "", self)
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+        self.ok_btn = make_button("Reschedule", "primary", self)
+        self.ok_btn.setDefault(True)
+        self.ok_btn.clicked.connect(self._confirm)
+        btns.addWidget(self.ok_btn)
+        outer.addLayout(btns)
 
-        self.entry.bind("<KeyRelease>", lambda _e: self._update_preview())
-        self.entry.bind("<Return>", lambda _e: self._confirm())
-        self.entry.bind("<Escape>", lambda _e: win.destroy())
+        self.entry.textChanged.connect(self._update_preview)
         self._update_preview()
-
-        QuickRemindApp.center_window(win, 500, 205)
-        force_foreground_window(win)
-        self.entry.focus_force()
+        self.entry.selectAll()
+        self.entry.setFocus()
 
     def _set_expr(self, expr: str) -> None:
-        self.entry.delete(0, tk.END)
-        self.entry.insert(0, expr)
-        self._update_preview()
-        self.entry.focus_force()
+        self.entry.setText(expr)
+        self.entry.setFocus()
 
     def _update_preview(self) -> None:
-        raw = self.entry.get().strip()
+        raw = self.entry.text().strip()
         try:
             dt = parse_date_input(raw, fallback_time=self.fallback_time)
-            self.preview_var.set(f"New time: {format_due_datetime(dt)}  ({dt.strftime('%Y-%m-%d %H:%M')})")
-            self.preview_lbl.configure(fg=BG_ACCENT)
+            self.preview_label.setText(
+                f"New time: {format_due_detail(dt)}   ({dt.strftime('%Y-%m-%d %H:%M')})"
+            )
+            self.preview_label.setObjectName("previewOk")
+            self.ok_btn.setEnabled(True)
         except ValueError as exc:
-            self.preview_var.set(str(exc))
-            self.preview_lbl.configure(fg=TEXT_OVERDUE)
+            self.preview_label.setText(str(exc))
+            self.preview_label.setObjectName("previewError")
+            self.ok_btn.setEnabled(False)
+        self.preview_label.style().unpolish(self.preview_label)
+        self.preview_label.style().polish(self.preview_label)
 
     def _confirm(self) -> None:
-        raw = self.entry.get().strip()
+        raw = self.entry.text().strip()
         try:
             dt = parse_date_input(raw, fallback_time=self.fallback_time)
-        except ValueError as exc:
-            messagebox.showwarning(APP_NAME, str(exc), parent=self.win)
-            self.entry.focus_force()
+        except ValueError:
+            self.entry.setFocus()
             return
-        self.win.destroy()
         self.on_select(dt)
+        self.accept()
 
 
-class EditEntryDialog:
-    """Simple dialog to edit an entry's text, change/clear its due date, or update its recurrence."""
-
+class EditEntryDialog(QDialog):
     def __init__(
         self,
-        parent: tk.Misc,
-        row: sqlite3.Row,
+        parent: QWidget,
+        row,
         on_save: Callable[[str, Optional[datetime], Optional[RecurrenceRule]], None],
     ):
+        super().__init__(parent)
         self.row = row
         self.on_save = on_save
         self.orig_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
         self.orig_rule = RecurrenceRule.from_json(row["recurrence"])
 
-        win = tk.Toplevel(parent)
-        self.win = win
-        win.title("Edit Entry")
-        win.configure(bg=BG_WINDOW)
-        win.resizable(False, False)
-        win.attributes("-topmost", True)
-        win.transient(parent if isinstance(parent, (tk.Tk, tk.Toplevel)) else None)
+        self.setWindowTitle("Edit Entry")
+        self.setWindowIcon(get_app_icon(False))
+        self.setModal(True)
+        self.setMinimumWidth(560)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
 
-        outer = tk.Frame(win, bg=BG_WINDOW, padx=18, pady=15)
-        outer.pack(fill="both", expand=True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(8)
 
-        tk.Label(outer, text="Text", font=("Segoe UI", 9, "bold"), bg=BG_WINDOW, fg=TEXT_PRIMARY).pack(anchor="w")
-        self.title_entry = tk.Entry(
-            outer,
-            font=("Segoe UI", 11),
-            relief="solid",
-            bd=1,
-            bg="#FFFFFF",
-            fg=TEXT_PRIMARY,
+        text_lbl = QLabel("Text")
+        text_lbl.setObjectName("sectionTitle")
+        outer.addWidget(text_lbl)
+        self.title_entry = QLineEdit(self)
+        self.title_entry.setText(row["title"])
+        outer.addWidget(self.title_entry)
+
+        sched_lbl = QLabel("Schedule")
+        sched_lbl.setObjectName("sectionTitle")
+        outer.addWidget(sched_lbl)
+
+        sched_hint = QLabel(
+            "Optional — e.g. “tomorrow at 9am”, “every Monday at 10am”, “2027-01-15 14:00”, "
+            "or leave blank for no due date."
         )
-        self.title_entry.pack(fill="x", pady=(3, 10), ipady=5)
-        self.title_entry.insert(0, row["title"])
+        sched_hint.setObjectName("hint")
+        sched_hint.setWordWrap(True)
+        outer.addWidget(sched_hint)
 
-        tk.Label(
-            outer,
-            text="Schedule (optional — e.g. 'tomorrow at 9am', 'every Sunday', '2027-01-15 14:00', or leave blank for no date)",
-            font=("Segoe UI", 9, "bold"),
-            bg=BG_WINDOW,
-            fg=TEXT_PRIMARY,
-            wraplength=490,
-            justify="left",
-        ).pack(anchor="w")
-
-        sched_row = tk.Frame(outer, bg=BG_WINDOW)
-        sched_row.pack(fill="x", pady=(3, 4))
-        self.sched_entry = tk.Entry(
-            sched_row,
-            font=("Segoe UI", 10),
-            relief="solid",
-            bd=1,
-            bg="#FFFFFF",
-            fg=TEXT_PRIMARY,
-        )
-        self.sched_entry.pack(side="left", fill="x", expand=True, ipady=4)
-        make_flat_button(
-            sched_row,
-            "Clear date",
-            command=self._clear_schedule,
-            padx=8,
-            pady=4,
-            font_size=8,
-        ).pack(side="left", padx=(6, 0))
-
-        initial_sched = ""
-        if self.orig_rule is not None:
-            initial_sched = self.orig_rule.describe()
-            if self.orig_due is not None:
-                # Keep original schedule string editable while tracking unchanged default
-                initial_sched = f"{self.orig_due.strftime('%Y-%m-%d %H:%M')} ({self.orig_rule.describe()})"
+        sched_row = QHBoxLayout()
+        sched_row.setSpacing(8)
+        self.sched_entry = QLineEdit(self)
+        if self.orig_rule is not None and self.orig_due is not None:
+            initial_sched = f"{self.orig_due.strftime('%Y-%m-%d %H:%M')} · {self.orig_rule.describe()}"
         elif self.orig_due is not None:
             initial_sched = self.orig_due.strftime("%Y-%m-%d %H:%M")
+        else:
+            initial_sched = ""
         self._initial_sched_text = initial_sched
-        self.sched_entry.insert(0, initial_sched)
+        self.sched_entry.setText(initial_sched)
+        sched_row.addWidget(self.sched_entry, 1)
+        clear_btn = make_button("Clear date", "", self)
+        clear_btn.clicked.connect(lambda: self.sched_entry.setText(""))
+        sched_row.addWidget(clear_btn)
+        outer.addLayout(sched_row)
 
-        self.preview_var = tk.StringVar(value="")
-        self.preview_lbl = tk.Label(
-            outer,
-            textvariable=self.preview_var,
-            font=("Segoe UI", 9),
-            bg=BG_WINDOW,
-            fg=BG_ACCENT,
-            anchor="w",
-        )
-        self.preview_lbl.pack(fill="x", pady=(2, 12))
+        self.preview_label = QLabel("")
+        self.preview_label.setObjectName("previewOk")
+        self.preview_label.setWordWrap(True)
+        outer.addWidget(self.preview_label)
 
-        btns = tk.Frame(outer, bg=BG_WINDOW)
-        btns.pack(fill="x")
-        make_flat_button(btns, "Save", self._save, primary=True, padx=16, pady=5).pack(side="right")
-        make_flat_button(btns, "Cancel", win.destroy, padx=12, pady=5).pack(side="right", padx=(0, 8))
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = make_button("Cancel", "", self)
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+        self.ok_btn = make_button("Save", "primary", self)
+        self.ok_btn.setDefault(True)
+        self.ok_btn.clicked.connect(self._save)
+        btns.addWidget(self.ok_btn)
+        outer.addLayout(btns)
 
-        self.sched_entry.bind("<KeyRelease>", lambda _e: self._update_preview())
-        self.title_entry.bind("<Return>", lambda _e: self._save())
-        self.sched_entry.bind("<Return>", lambda _e: self._save())
-        win.bind("<Escape>", lambda _e: win.destroy())
+        self.sched_entry.textChanged.connect(self._update_preview)
         self._update_preview()
-
-        QuickRemindApp.center_window(win, 530, 240)
-        force_foreground_window(win)
-        self.title_entry.focus_force()
-        self.title_entry.selection_range(0, tk.END)
-
-    def _clear_schedule(self) -> None:
-        self.sched_entry.delete(0, tk.END)
-        self._update_preview()
+        self.title_entry.selectAll()
+        self.title_entry.setFocus()
 
     def _resolve_schedule(self) -> tuple[Optional[datetime], Optional[RecurrenceRule]]:
-        raw = self.sched_entry.get().strip()
+        raw = self.sched_entry.text().strip()
         if not raw:
             return None, None
         if raw == self._initial_sched_text:
             return self.orig_due, self.orig_rule
 
-        # Try natural-language recurrence + date first
-        parsed = parse_entry(f"Entry {raw}")
+        parsed = parse_entry(f"Entry {raw}", now=datetime.now())
         if parsed.recurrence is not None:
             return parsed.due_at, parsed.recurrence
 
         fallback_t = self.orig_due.time() if self.orig_due else DEFAULT_REMINDER_TIME
         new_due = parse_date_input(raw, fallback_time=fallback_t)
-        # Keep existing recurrence rule if user only typed a new date (unless they cleared it or typed a new recurrence)
         return new_due, self.orig_rule
 
     def _update_preview(self) -> None:
         try:
             due, rule = self._resolve_schedule()
             if due is None and rule is None:
-                self.preview_var.set("No due date")
+                self.preview_label.setText("No due date — saved directly to your list.")
             elif rule is not None:
-                self.preview_var.set(f"{format_due_datetime(due)}  ·  ↻ {rule.describe()}")
+                self.preview_label.setText(f"Next: {format_due_detail(due)}   ·   ↻ {rule.describe()}")
             else:
-                self.preview_var.set(f"{format_due_datetime(due)}  ({due.strftime('%Y-%m-%d %H:%M')})")
-            self.preview_lbl.configure(fg=BG_ACCENT)
+                self.preview_label.setText(f"Due {format_due_detail(due)}   ({due.strftime('%Y-%m-%d %H:%M')})")
+            self.preview_label.setObjectName("previewOk")
+            self.ok_btn.setEnabled(True)
         except ValueError as exc:
-            self.preview_var.set(str(exc))
-            self.preview_lbl.configure(fg=TEXT_OVERDUE)
+            self.preview_label.setText(str(exc))
+            self.preview_label.setObjectName("previewError")
+            self.ok_btn.setEnabled(False)
+        self.preview_label.style().unpolish(self.preview_label)
+        self.preview_label.style().polish(self.preview_label)
 
     def _save(self) -> None:
-        title = self.title_entry.get().strip()
+        title = self.title_entry.text().strip()
         if not title:
-            messagebox.showwarning(APP_NAME, "Entry text cannot be empty.", parent=self.win)
-            self.title_entry.focus_force()
+            self.title_entry.setFocus()
             return
         try:
             due, rule = self._resolve_schedule()
-        except ValueError as exc:
-            messagebox.showwarning(APP_NAME, str(exc), parent=self.win)
-            self.sched_entry.focus_force()
+        except ValueError:
+            self.sched_entry.setFocus()
             return
-        self.win.destroy()
         self.on_save(title, due, rule)
+        self.accept()
 
 
-class QuickRemindApp:
-    """Main Windows 11 background reminder controller and UI."""
+# ---------------------------------------------------------------------------
+# Toast notification
+# ---------------------------------------------------------------------------
 
-    def __init__(self, root: tk.Tk, store: Optional[ReminderStore] = None, start_services: bool = True):
-        self.root = root
-        self.root.title(APP_NAME)
-        self.root.withdraw()
+class ToastWindow(QWidget):
+    def __init__(self, title: str, subtitle: str):
+        super().__init__(None)
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 8, 12, 14)
+        card = QFrame(self)
+        card.setStyleSheet(
+            "QFrame { background: #1B2430; border-radius: 10px; border: 1px solid #334152; }"
+            "QLabel { background: transparent; border: none; color: #FFFFFF; }"
+        )
+        apply_contact_shadow(card, blur=22, y_offset=6, alpha=90)
+        outer.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(2)
+        t = QLabel(title)
+        t.setStyleSheet("font-size: 12px; font-weight: 700;")
+        t.setWordWrap(True)
+        lay.addWidget(t)
+        s = QLabel(subtitle)
+        s.setStyleSheet("font-size: 11px; color: #C5D0DC;")
+        s.setWordWrap(True)
+        lay.addWidget(s)
+
+        self.setFixedWidth(380)
+        self.adjustSize()
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            self.move(geo.x() + geo.width() - self.width() - 10, geo.y() + geo.height() - self.height() - 12)
+
+
+# ---------------------------------------------------------------------------
+# Main application controller
+# ---------------------------------------------------------------------------
+
+class MainListWindow(QMainWindow):
+    """Main single-list window; closing hides it to tray unless shutting down."""
+
+    def __init__(self, allow_close_callback: Callable[[], bool]):
+        super().__init__(None)
+        self._allow_close = allow_close_callback
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._allow_close():
+            event.accept()
+        else:
+            event.ignore()
+            self.hide()
+
+
+class _StoreBridge(QObject):
+    changed = Signal()
+
+
+class QuickRemindApp(QObject):
+    """Main Qt controller coordinating tray, hotkey, capture, due popup, list, and storage."""
+
+    native_event = Signal(str)
+
+    def __init__(self, store: Optional[ReminderStore] = None, start_services: bool = True):
+        super().__init__()
         self.store = store or ReminderStore(DB_PATH)
-        self.store.add_listener(self._on_store_changed)
 
-        # Windows / dialogs
-        self.capture_win: Optional[tk.Toplevel] = None
-        self.capture_entry: Optional[tk.Entry] = None
-        self.capture_preview_var: Optional[tk.StringVar] = None
+        self._shutting_down = False
+        self.capture_window: Optional[QuickCaptureWindow] = None
+        self.due_window: Optional[QWidget] = None
+        self.list_window: Optional[QWidget] = None
+        self.toast_window: Optional[ToastWindow] = None
 
-        self.due_win: Optional[tk.Toplevel] = None
-        self.due_cards_frame: Optional[tk.Frame] = None
-        self.due_canvas: Optional[tk.Canvas] = None
         self.displayed_due_ids: set[int] = set()
+        self.native_events_log: list[str] = []
 
-        self.list_win: Optional[tk.Toplevel] = None
-        self.list_add_entry: Optional[tk.Entry] = None
-        self.list_preview_var: Optional[tk.StringVar] = None
-        self.list_items_frame: Optional[tk.Frame] = None
-        self.list_canvas: Optional[tk.Canvas] = None
-        self.list_count_var: Optional[tk.StringVar] = None
-        self.show_completed_var = tk.BooleanVar(value=False)
-
-        # Background Win32 & Tray state
-        self.tray_icon = None
-        self._last_tray_overdue_state: Optional[bool] = None
-        self.shutdown_event = threading.Event()
-        self.event_queue: queue.Queue[str] = queue.Queue()
+        # Win32 background thread state
         self.win32_thread: Optional[threading.Thread] = None
         self.win32_thread_id: Optional[int] = None
         self.win32_hwnd: Optional[int] = None
-        self._wndproc_ref = None  # keep ctypes callback alive
+        self._wndproc_ref = None
         self._last_poll_monotonic = time_mod.monotonic()
 
-        self.root.protocol("WM_DELETE_WINDOW", self.hide_capture)
+        # Store change bridge (thread-safe queued signal)
+        self._store_bridge = _StoreBridge()
+        self._store_bridge.changed.connect(self._on_store_changed, Qt.ConnectionType.QueuedConnection)
+        self.store.add_listener(self._store_bridge.changed.emit)
+
+        # Native event signal (from Win32 thread)
+        self.native_event.connect(self._handle_native_event, Qt.ConnectionType.QueuedConnection)
+
+        self.tray_icon: Optional[QSystemTrayIcon] = None
+        self._tray_menu: Optional[QMenu] = None
+        self._last_tray_overdue: Optional[bool] = None
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.timeout.connect(self._poll)
 
         if start_services:
             self._start_win32_message_host()
             self._start_tray()
-            # Immediate startup catch-up for reminders missed while app was closed or Windows restarted
-            self.root.after(250, lambda: self._check_due(catch_up=True))
-            self.root.after(POLL_INTERVAL_MS, self._poll)
+            self._poll_timer.start(POLL_INTERVAL_MS)
+            QTimer.singleShot(300, lambda: self._check_due(catch_up=True))
 
     # --- Win32 Global Hotkey, Sleep/Resume & Single-Instance IPC ---
 
-    def _start_win32_message_host(self) -> None:
+    def _start_win32_message_host(self, register_hotkey: bool = True) -> None:
         if sys.platform != "win32":
             return
-        self.win32_thread = threading.Thread(target=self._win32_worker, daemon=True, name="QuickRemindWin32")
+        self.win32_thread = threading.Thread(
+            target=self._win32_worker,
+            args=(register_hotkey,),
+            daemon=True,
+            name="QuickRemindWin32",
+        )
         self.win32_thread.start()
 
-    def _win32_worker(self) -> None:
+    def _win32_worker(self, register_hotkey: bool = True) -> None:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
         self.win32_thread_id = kernel32.GetCurrentThreadId()
@@ -585,16 +1159,16 @@ class QuickRemindApp:
         @WNDPROCTYPE
         def wnd_proc(hwnd, msg, wparam, lparam):
             if msg == WM_HOTKEY and wparam == HOTKEY_ID:
-                self.event_queue.put("show-capture")
+                self.native_event.emit("show-capture")
                 return 0
             if msg == WM_POWERBROADCAST and wparam in (PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND):
-                self.event_queue.put("system-resume")
+                self.native_event.emit("system-resume")
                 return 1
             if msg == WM_APP_SHOW_LIST:
-                self.event_queue.put("show-list")
+                self.native_event.emit("show-list")
                 return 0
             if msg == WM_APP_SHOW_CAPTURE:
-                self.event_queue.put("show-capture")
+                self.native_event.emit("show-capture")
                 return 0
             if msg == WM_DESTROY:
                 user32.PostQuitMessage(0)
@@ -625,22 +1199,23 @@ class QuickRemindApp:
         )
         self.win32_hwnd = hwnd
 
-        if not user32.RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE):
-            self.event_queue.put("hotkey-error")
+        if register_hotkey and not user32.RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE):
+            self.native_event.emit("hotkey-error")
 
         msg = wintypes.MSG()
         try:
-            while not self.shutdown_event.is_set():
+            while not self._shutting_down:
                 res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if res <= 0:
                     break
                 if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
-                    self.event_queue.put("show-capture")
+                    self.native_event.emit("show-capture")
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
         finally:
             try:
-                user32.UnregisterHotKey(hwnd, HOTKEY_ID)
+                if register_hotkey:
+                    user32.UnregisterHotKey(hwnd, HOTKEY_ID)
             except Exception:
                 pass
             if hwnd:
@@ -649,107 +1224,116 @@ class QuickRemindApp:
                 except Exception:
                     pass
 
+    def _handle_native_event(self, evt: str) -> None:
+        self.native_events_log.append(evt)
+        if self._shutting_down:
+            return
+        if evt == "show-capture":
+            self.show_capture()
+        elif evt == "show-list":
+            self.show_list_window()
+        elif evt == "system-resume":
+            self._check_due(catch_up=True)
+        elif evt == "hotkey-error":
+            self._show_hotkey_warning()
+
+    def _show_hotkey_warning(self) -> None:
+        log_error("Global hotkey Ctrl+Alt+Space could not be registered (already in use).")
+        if self.tray_icon is not None and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.showMessage(
+                APP_NAME,
+                "Couldn't register Ctrl+Alt+Space (another app may be using it).\n"
+                "You can still capture and view reminders from the tray icon.",
+                QSystemTrayIcon.MessageIcon.Warning,
+                6000,
+            )
+            return
+        # Non-blocking fallback so the main event loop is never stalled (also safe in headless tests)
+        box = QMessageBox()
+        box.setWindowTitle(APP_NAME)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("QuickRemind couldn't register Ctrl+Alt+Space (another app may be using it).")
+        box.setInformativeText("You can still capture and view reminders from the tray icon.")
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._hotkey_warning_box = box
+        box.show()
+
     # --- System Tray ---
 
     def _start_tray(self) -> None:
-        if pystray is None:
-            log_error(f"Tray package not available: {TRAY_IMPORT_ERROR}")
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            log_error("System tray not available; running without tray icon.")
             return
-        try:
-            has_overdue = len(self.store.due_pending()) > 0
-            self._last_tray_overdue_state = has_overdue
-            image = create_app_icon_image(64, has_overdue=has_overdue)
-            menu = pystray.Menu(
-                pystray.MenuItem(
-                    "Open Reminders",
-                    lambda icon, item: self._ui_call(self.show_list_window),
-                    default=True,
-                ),
-                pystray.MenuItem(
-                    "Quick Capture  (Ctrl+Alt+Space)",
-                    lambda icon, item: self._ui_call(self.show_capture),
-                ),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem(
-                    "Exit QuickRemind",
-                    lambda icon, item: self._ui_call(self.exit_app),
-                ),
-            )
-            self.tray_icon = pystray.Icon(APP_NAME, image, APP_NAME, menu)
-            threading.Thread(target=self.tray_icon.run, daemon=True, name="QuickRemindTray").start()
-            self._refresh_tray_state()
-        except Exception as exc:
-            log_error(f"Could not start tray icon: {exc}\n{traceback.format_exc()}")
+        tray = QSystemTrayIcon(get_app_icon(False), self)
+        tray.setToolTip(APP_NAME)
+        menu = QMenu()
+        open_action = QAction("Open Reminders", menu)
+        open_action.triggered.connect(self.show_list_window)
+        menu.addAction(open_action)
+        menu.setDefaultAction(open_action)
+
+        capture_action = QAction("Quick Capture   (Ctrl+Alt+Space)", menu)
+        capture_action.triggered.connect(self.show_capture)
+        menu.addAction(capture_action)
+        menu.addSeparator()
+        exit_action = QAction("Exit QuickRemind", menu)
+        exit_action.triggered.connect(self.exit_app)
+        menu.addAction(exit_action)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self.tray_icon = tray
+        self._tray_menu = menu
+        self._last_tray_overdue = len(self.store.due_pending()) > 0
+        if self._last_tray_overdue:
+            tray.setIcon(get_app_icon(True))
+        self._refresh_tray_state()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.show_list_window()
 
     def _refresh_tray_state(self) -> None:
         if self.tray_icon is None:
             return
         try:
-            overdue_count = len(self.store.due_pending())
+            overdue_count = len(self.store.due_pending(datetime.now()))
             pending_count = len(self.store.all_pending())
             has_overdue = overdue_count > 0
-            if has_overdue != self._last_tray_overdue_state:
-                self._last_tray_overdue_state = has_overdue
-                new_img = create_app_icon_image(64, has_overdue=has_overdue)
-                if new_img is not None:
-                    self.tray_icon.icon = new_img
+            if has_overdue != self._last_tray_overdue:
+                self._last_tray_overdue = has_overdue
+                self.tray_icon.setIcon(get_app_icon(has_overdue))
             if overdue_count > 0:
-                self.tray_icon.title = f"{APP_NAME} — {overdue_count} due"
+                self.tray_icon.setToolTip(f"{APP_NAME} — {overdue_count} due")
             elif pending_count > 0:
-                self.tray_icon.title = f"{APP_NAME} — {pending_count} in list"
+                self.tray_icon.setToolTip(f"{APP_NAME} — {pending_count} in list")
             else:
-                self.tray_icon.title = APP_NAME
+                self.tray_icon.setToolTip(APP_NAME)
         except Exception:
             pass
 
-    def _ui_call(self, callback: Callable[[], None]) -> None:
-        try:
-            self.root.after(0, callback)
-        except tk.TclError:
-            pass
-
     def _on_store_changed(self) -> None:
-        def _sync() -> None:
-            self._refresh_tray_state()
-            if self.list_win and self.list_win.winfo_exists():
-                self.refresh_list_window()
-
-        self._ui_call(_sync)
+        self._refresh_tray_state()
+        if self.list_window is not None and self.list_window.isVisible():
+            self.refresh_list_window()
 
     # --- Polling & Sleep Recovery ---
 
     def _poll(self) -> None:
-        if self.shutdown_event.is_set():
+        if self._shutting_down:
             return
-
         now_mono = time_mod.monotonic()
         elapsed = now_mono - self._last_poll_monotonic
         self._last_poll_monotonic = now_mono
-        resumed_from_sleep = elapsed > SLEEP_GAP_THRESHOLD_SECONDS
-
-        try:
-            while True:
-                evt = self.event_queue.get_nowait()
-                if evt == "show-capture":
-                    self.show_capture()
-                elif evt == "show-list":
-                    self.show_list_window()
-                elif evt == "system-resume":
-                    resumed_from_sleep = True
-                elif evt == "hotkey-error":
-                    messagebox.showwarning(
-                        APP_NAME,
-                        "QuickRemind couldn't register Ctrl+Alt+Space (another app may be using it).\n\n"
-                        "You can still capture and view reminders from the QuickRemind tray icon.",
-                    )
-        except queue.Empty:
-            pass
-
-        self._check_due(catch_up=resumed_from_sleep)
-        self.root.after(POLL_INTERVAL_MS, self._poll)
+        resumed = elapsed > SLEEP_GAP_THRESHOLD_SECONDS
+        self._check_due(catch_up=resumed)
 
     def _check_due(self, catch_up: bool = False) -> None:
-        if self.shutdown_event.is_set():
+        if self._shutting_down:
             return
         try:
             now = datetime.now()
@@ -760,378 +1344,307 @@ class QuickRemindApp:
         except Exception as exc:
             log_error(f"Due scan failed: {exc}\n{traceback.format_exc()}")
 
+    # --- Toast ---
+
+    def _show_toast(self, title: str, subtitle: str) -> None:
+        try:
+            if self.toast_window is not None:
+                self.toast_window.close()
+                self.toast_window.deleteLater()
+            toast = ToastWindow(title, subtitle)
+            self.toast_window = toast
+            toast.show()
+            QTimer.singleShot(2400, lambda t=toast: self._close_toast(t))
+        except Exception as exc:
+            log_error(f"Toast failed: {exc}")
+
+    def _close_toast(self, toast: ToastWindow) -> None:
+        try:
+            if self.toast_window is toast:
+                self.toast_window = None
+            toast.close()
+            toast.deleteLater()
+        except Exception:
+            pass
+
     # --- 1. Quick Capture Floating Window (Ctrl + Alt + Space) ---
 
     def show_capture(self) -> None:
-        if self.capture_win and self.capture_win.winfo_exists():
-            force_foreground_window(self.capture_win)
-            if self.capture_entry:
-                self.capture_entry.focus_force()
-                self.capture_entry.selection_range(0, tk.END)
+        if self.capture_window is not None:
+            self.capture_window.show()
+            self.capture_window.grab_keyboard_focus()
+            self.capture_window.input.selectAll()
             return
 
-        win = tk.Toplevel(self.root)
-        self.capture_win = win
-        win.title("QuickRemind")
-        win.resizable(False, False)
-        win.attributes("-topmost", True)
-        win.configure(bg=BG_CARD)
-        win.protocol("WM_DELETE_WINDOW", self.hide_capture)
+        win = QuickCaptureWindow(None)
+        self.capture_window = win
 
-        outer = tk.Frame(
-            win,
-            bg=BG_CARD,
-            padx=18,
-            pady=14,
-            highlightthickness=1,
-            highlightbackground=BORDER_LIGHT,
-        )
-        outer.pack(fill="both", expand=True)
+        win.submitted.connect(self.save_capture)
+        win.cancelled.connect(self.hide_capture)
+        win.openListRequested.connect(self._open_list_from_capture)
+        win.destroyed.connect(self._on_capture_destroyed)
 
-        top_bar = tk.Frame(outer, bg=BG_CARD)
-        top_bar.pack(fill="x", pady=(0, 6))
-        tk.Label(
-            top_bar,
-            text="QuickRemind",
-            font=("Segoe UI", 9, "bold"),
-            bg=BG_CARD,
-            fg=BG_ACCENT,
-        ).pack(side="left")
-        tk.Label(
-            top_bar,
-            text="Enter to save  ·  Esc to close  ·  Ctrl+L for list",
-            font=("Segoe UI", 8),
-            bg=BG_CARD,
-            fg=TEXT_MUTED,
-        ).pack(side="right")
+        # Position on the monitor where the mouse cursor currently is
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        win.adjustSize()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            x = geo.x() + (geo.width() - win.width()) // 2
+            y = geo.y() + int(geo.height() * 0.18)
+            win.move(max(geo.x() + 8, x), max(geo.y() + 8, y))
+        win.show()
+        win.raise_()
+        win.grab_keyboard_focus()
+        win.input.setFocus()
 
-        entry = tk.Entry(
-            outer,
-            font=("Segoe UI", 14),
-            relief="solid",
-            bd=1,
-            bg="#FAFBFD",
-            fg=TEXT_PRIMARY,
-            insertbackground=TEXT_PRIMARY,
-            width=50,
-        )
-        entry.pack(fill="x", ipady=7)
-        self.capture_entry = entry
+    def _on_capture_destroyed(self, *_args) -> None:
+        self.capture_window = None
 
-        self.capture_preview_var = tk.StringVar(
-            value="Type a thought or add a time: “Call dentist in two weeks”, “Quote every Sunday”"
-        )
-        self.capture_preview_lbl = tk.Label(
-            outer,
-            textvariable=self.capture_preview_var,
-            bg=BG_CARD,
-            fg=TEXT_SECONDARY,
-            font=("Segoe UI", 9),
-            anchor="w",
-        )
-        self.capture_preview_lbl.pack(fill="x", pady=(7, 0))
-
-        entry.bind("<Return>", lambda _e: self.save_capture())
-        entry.bind("<Escape>", lambda _e: self.hide_capture())
-        entry.bind("<Control-l>", lambda _e: self._open_list_from_capture())
-        entry.bind("<Control-L>", lambda _e: self._open_list_from_capture())
-        entry.bind("<KeyRelease>", lambda _e: self._update_capture_preview())
-
-        self.center_window(win, 590, 122, y_ratio=0.26)
-        force_foreground_window(win)
-        entry.focus_force()
-
-    def _open_list_from_capture(self) -> str:
+    def _open_list_from_capture(self) -> None:
         self.hide_capture()
         self.show_list_window()
-        return "break"
-
-    def _update_capture_preview(self) -> None:
-        if not self.capture_entry or not self.capture_preview_var:
-            return
-        text = self.capture_entry.get().strip()
-        if not text:
-            self.capture_preview_var.set(
-                "Type a thought or add a time: “Call dentist in two weeks”, “Quote every Sunday”"
-            )
-            return
-        try:
-            parsed = parse_entry(text)
-            self.capture_preview_var.set(parsed.preview_text())
-        except Exception as exc:
-            self.capture_preview_var.set(str(exc))
 
     def save_capture(self) -> None:
-        if not self.capture_entry:
+        win = self.capture_window
+        if win is None:
             return
-        text = self.capture_entry.get().strip()
+        text = win.input.toPlainText().strip()
         if not text:
             self.hide_capture()
             return
         try:
-            parsed = parse_entry(text)
+            parsed = parse_entry(text, now=datetime.now())
             self.store.add_parsed(parsed)
         except Exception as exc:
             log_error(f"Save capture failed: {exc}\n{traceback.format_exc()}")
-            messagebox.showerror(APP_NAME, f"Could not save reminder.\n\n{exc}", parent=self.capture_win)
+            QMessageBox.critical(win, APP_NAME, f"Could not save reminder.\n\n{exc}")
             return
         self.hide_capture()
         self._show_saved_toast(parsed)
-        # If the user entered something due immediately / in the past, surface it promptly
-        self.root.after(150, lambda: self._check_due(catch_up=False))
+        QTimer.singleShot(150, lambda: self._check_due(catch_up=False))
 
     def hide_capture(self) -> None:
-        if self.capture_win and self.capture_win.winfo_exists():
-            self.capture_win.destroy()
-        self.capture_win = None
-        self.capture_entry = None
-        self.capture_preview_var = None
+        win = self.capture_window
+        self.capture_window = None
+        if win is not None:
+            try:
+                win.close()
+                win.deleteLater()
+            except Exception:
+                pass
 
     def _show_saved_toast(self, parsed: ParsedEntry) -> None:
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        bg = "#1B2430"
-        win.configure(bg=bg)
-        frame = tk.Frame(win, bg=bg, padx=14, pady=10, highlightthickness=1, highlightbackground="#324154")
-        frame.pack(fill="both", expand=True)
-
+        title_short = parsed.title if len(parsed.title) <= 52 else parsed.title[:49] + "…"
         if parsed.recurrence is not None:
-            sub = f"{format_due_datetime(parsed.due_at)}  ·  ↻ {parsed.recurrence.describe()}"
+            sub = f"{format_due_detail(parsed.due_at)}   ·   ↻ {parsed.recurrence.describe()}"
         elif parsed.due_at is not None:
-            sub = format_due_datetime(parsed.due_at)
+            sub = format_due_detail(parsed.due_at)
         else:
-            sub = "Saved to list (no due date)"
-
-        title_short = parsed.title if len(parsed.title) <= 46 else parsed.title[:43] + "…"
-        tk.Label(frame, text=f"Saved: {title_short}", font=("Segoe UI", 9, "bold"), bg=bg, fg="#FFFFFF").pack(
-            anchor="w"
-        )
-        tk.Label(frame, text=sub, font=("Segoe UI", 8), bg=bg, fg="#CBD5E1").pack(anchor="w", pady=(2, 0))
-
-        width, height = 350, 62
-        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
-        win.geometry(f"{width}x{height}+{sw - width - 22}+{sh - height - 64}")
-        win.after(2200, lambda: win.destroy() if win.winfo_exists() else None)
+            sub = "Saved to list · no due date"
+        self._show_toast(f"Saved: {title_short}", sub)
 
     # --- 2. Due Reminder Notification Popup & Rescheduling ---
 
-    def present_due_reminders(self, new_rows: list[sqlite3.Row]) -> None:
+    def present_due_reminders(self, new_rows: list) -> None:
         for r in new_rows:
             self.displayed_due_ids.add(int(r["id"]))
 
-        # Always fetch current state of all overdue pending entries so cards stay accurate
         all_overdue = self.store.due_pending(datetime.now())
         overdue_by_id = {int(r["id"]): r for r in all_overdue}
         self.displayed_due_ids = {rid for rid in self.displayed_due_ids if rid in overdue_by_id}
         for rid in overdue_by_id:
             self.displayed_due_ids.add(rid)
 
-        ordered_rows = [overdue_by_id[rid] for rid in sorted(self.displayed_due_ids, key=lambda i: (overdue_by_id[i]["due_at"], i))]
+        ordered_rows = [
+            overdue_by_id[rid]
+            for rid in sorted(self.displayed_due_ids, key=lambda i: (overdue_by_id[i]["due_at"], i))
+        ]
         if not ordered_rows:
             self._destroy_due_window()
             return
 
-        if self.due_win and self.due_win.winfo_exists():
-            self._populate_due_cards(ordered_rows)
-            self.due_win.deiconify()
-            self.due_win.lift()
+        if self.due_window is not None:
+            self._populate_due_window(ordered_rows)
+            self.due_window.show()
+            self.due_window.raise_()
             return
 
-        win = tk.Toplevel(self.root)
-        self.due_win = win
-        win.title("QuickRemind — Due")
-        win.configure(bg=BG_WINDOW)
-        win.attributes("-topmost", True)
-        win.resizable(False, True)
-        win.protocol("WM_DELETE_WINDOW", self._user_dismiss_due_popup)
+        win = QWidget(None)
+        self.due_window = win
+        win.setWindowTitle("QuickRemind — Due")
+        win.setWindowIcon(get_app_icon(True))
+        win.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        win.setMinimumWidth(680)
+        win.setMinimumHeight(245)
+        win.setStyleSheet("QWidget { background: #F3F5F8; }")
+        win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
 
-        header = tk.Frame(win, bg=BG_WINDOW, padx=16, pady=12)
-        header.pack(fill="x")
-        self.due_header_var = tk.StringVar(value="Reminder")
-        tk.Label(
-            header,
-            textvariable=self.due_header_var,
-            font=("Segoe UI", 12, "bold"),
-            bg=BG_WINDOW,
-            fg=TEXT_PRIMARY,
-        ).pack(side="left")
-        make_flat_button(
-            header,
-            "Open List",
-            command=self.show_list_window,
-            padx=9,
-            pady=3,
-            font_size=8,
-        ).pack(side="right")
+        self.due_root_layout = QVBoxLayout(win)
+        self.due_root_layout.setContentsMargins(16, 14, 16, 12)
+        self.due_root_layout.setSpacing(10)
 
-        shell = tk.Frame(win, bg=BG_WINDOW, padx=12)
-        shell.pack(fill="both", expand=True)
-        canvas = tk.Canvas(shell, bg=BG_WINDOW, highlightthickness=0, width=470)
-        scrollbar = tk.Scrollbar(shell, orient="vertical", command=canvas.yview)
-        cards_frame = tk.Frame(canvas, bg=BG_WINDOW)
-        cards_frame.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas_win = canvas.create_window((0, 0), window=cards_frame, anchor="nw", width=466)
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(canvas_win, width=e.width))
-        canvas.configure(yscrollcommand=scrollbar.set)
+        header = QHBoxLayout()
+        self.due_header_label = QLabel("Reminder due")
+        self.due_header_label.setObjectName("appTitle")
+        header.addWidget(self.due_header_label)
+        header.addStretch(1)
+        open_list_btn = make_button("Open List", "rowAction", win)
+        open_list_btn.clicked.connect(self.show_list_window)
+        header.addWidget(open_list_btn)
+        self.due_root_layout.addLayout(header)
 
-        self.due_canvas = canvas
-        self.due_scrollbar = scrollbar
-        self.due_cards_frame = cards_frame
-        canvas.pack(side="left", fill="both", expand=True)
+        self.due_scroll = QScrollArea(win)
+        self.due_scroll.setWidgetResizable(True)
+        self.due_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.due_content = QWidget()
+        self.due_content.setStyleSheet("background: transparent;")
+        self.due_cards_layout = QVBoxLayout(self.due_content)
+        self.due_cards_layout.setContentsMargins(0, 0, 4, 0)
+        self.due_cards_layout.setSpacing(8)
+        self.due_cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.due_scroll.setWidget(self.due_content)
+        self.due_root_layout.addWidget(self.due_scroll, 1)
 
-        footer = tk.Frame(win, bg=BG_WINDOW, padx=16, pady=10)
-        footer.pack(fill="x")
-        tk.Label(
-            footer,
-            text="Closing keeps reminders in your list.",
-            font=("Segoe UI", 8),
-            bg=BG_WINDOW,
-            fg=TEXT_MUTED,
-        ).pack(side="left")
-        make_flat_button(footer, "Close", self._user_dismiss_due_popup, padx=12, pady=4).pack(side="right")
+        footer = QHBoxLayout()
+        footer_note = QLabel("Closing keeps reminders in your list.")
+        footer_note.setObjectName("muted")
+        footer.addWidget(footer_note)
+        footer.addStretch(1)
+        close_btn = make_button("Close", "rowAction", win)
+        close_btn.clicked.connect(self._user_dismiss_due_popup)
+        footer.addWidget(close_btn)
+        self.due_root_layout.addLayout(footer)
 
-        self._populate_due_cards(ordered_rows)
-        self._position_due_window(len(ordered_rows))
-        win.deiconify()
-        win.lift()
+        self._populate_due_window(ordered_rows)
+        win.show()
+        win.raise_()
 
-    def _position_due_window(self, count: int) -> None:
-        if not self.due_win or not self.due_win.winfo_exists():
+    def _populate_due_window(self, rows: list) -> None:
+        if self.due_window is None:
             return
-        width = 510
-        height = min(520, 108 + count * 114)
-        sw = self.due_win.winfo_screenwidth()
-        x = max(16, sw - width - 24)
-        y = 42
-        self.due_win.geometry(f"{width}x{height}+{x}+{y}")
-
-    def _populate_due_cards(self, rows: list[sqlite3.Row]) -> None:
-        if not self.due_cards_frame or not self.due_cards_frame.winfo_exists():
-            return
-        for child in self.due_cards_frame.winfo_children():
-            child.destroy()
+        # Clear existing cards
+        while self.due_cards_layout.count():
+            item = self.due_cards_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
 
         now = datetime.now()
         count = len(rows)
-        self.due_header_var.set("Reminder due" if count == 1 else f"{count} reminders due")
-
-        if count > 3:
-            self.due_scrollbar.pack(side="right", fill="y")
-        else:
-            self.due_scrollbar.pack_forget()
+        self.due_header_label.setText("Reminder due" if count == 1 else f"{count} reminders due")
 
         for row in rows:
-            rid = int(row["id"])
-            due = datetime.fromisoformat(row["due_at"])
-            rule = RecurrenceRule.from_json(row["recurrence"])
-            overdue_mins = (now - due).total_seconds() / 60.0
-            is_overdue = overdue_mins >= 2.0
+            self.due_cards_layout.addWidget(self._build_due_card(row, now))
 
-            card_bg = BG_OVERDUE if is_overdue else BG_CARD
-            border_col = BORDER_OVERDUE if is_overdue else BORDER_LIGHT
-            card = tk.Frame(
-                self.due_cards_frame,
-                bg=card_bg,
-                padx=12,
-                pady=10,
-                highlightthickness=1,
-                highlightbackground=border_col,
-            )
-            card.pack(fill="x", padx=2, pady=4)
+        # Size the popup generously so every action button is always visible
+        card_height = 128
+        target_h = min(640, 132 + count * card_height)
+        self.due_window.resize(max(700, self.due_window.width()), max(250, target_h))
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            x = geo.x() + geo.width() - self.due_window.width() - 22
+            y = geo.y() + 28
+            self.due_window.move(max(geo.x() + 8, x), max(geo.y() + 8, y))
 
-            tk.Label(
-                card,
-                text=row["title"],
-                font=("Segoe UI", 11, "bold"),
-                bg=card_bg,
-                fg=TEXT_PRIMARY,
-                anchor="w",
-                justify="left",
-                wraplength=435,
-            ).pack(fill="x")
+    def _build_due_card(self, row, now: datetime) -> QWidget:
+        rid = int(row["id"])
+        due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
+        rule = RecurrenceRule.from_json(row["recurrence"])
+        is_overdue = due is not None and (now - due).total_seconds() >= 120
 
-            prefix = "Overdue · " if is_overdue else "Due · "
-            meta = f"{prefix}{format_due_datetime(due, now=now)}"
-            if rule is not None:
-                meta += f"   ·   ↻ {rule.describe()}"
-            tk.Label(
-                card,
-                text=meta,
-                font=("Segoe UI", 8),
-                bg=card_bg,
-                fg=TEXT_OVERDUE if is_overdue else TEXT_SECONDARY,
-                anchor="w",
-            ).pack(fill="x", pady=(2, 8))
+        card = QFrame()
+        card.setObjectName("overdueCard" if is_overdue else "card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 11, 14, 11)
+        lay.setSpacing(4)
 
-            actions = tk.Frame(card, bg=card_bg)
-            actions.pack(fill="x")
-            make_flat_button(
-                actions,
-                "Done",
-                command=lambda i=rid: self._handle_due_action(i, "done"),
-                primary=True,
-                padx=11,
-                pady=4,
-            ).pack(side="left", padx=(0, 5))
-            make_flat_button(
-                actions,
-                "Tomorrow",
-                command=lambda i=rid: self._handle_due_action(i, "tomorrow"),
-                padx=8,
-                pady=4,
-            ).pack(side="left", padx=(0, 5))
-            make_flat_button(
-                actions,
-                "Next Week",
-                command=lambda i=rid: self._handle_due_action(i, "next_week"),
-                padx=8,
-                pady=4,
-            ).pack(side="left", padx=(0, 5))
-            make_flat_button(
-                actions,
-                "Snooze 10m",
-                command=lambda i=rid: self._handle_due_action(i, "snooze_10m"),
-                padx=8,
-                pady=4,
-            ).pack(side="left", padx=(0, 5))
-            make_flat_button(
-                actions,
-                "Choose Date…",
-                command=lambda r=row: self._choose_date_from_due(r),
-                padx=8,
-                pady=4,
-            ).pack(side="left")
+        title = QLabel(row["title"])
+        title.setObjectName("cardTitleOverdue" if is_overdue else "cardTitle")
+        title.setWordWrap(True)
+        lay.addWidget(title)
 
-        if self.due_canvas:
-            self.due_canvas.configure(height=min(390, max(98, count * 106)))
-        self._position_due_window(count)
+        meta_parts: list[str] = []
+        if due is not None:
+            prefix = "Overdue" if is_overdue else "Due"
+            meta_parts.append(f"{prefix} · {format_due_detail(due, now=now)}")
+        else:
+            meta_parts.append("No due date")
+        if rule is not None:
+            meta_parts.append(f"↻ {rule.describe()}")
+        meta = QLabel("   ·   ".join(meta_parts))
+        meta.setObjectName("cardMetaOverdue" if is_overdue else "cardMeta")
+        meta.setWordWrap(True)
+        lay.addWidget(meta)
+
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 6, 0, 0)
+        actions.setSpacing(6)
+
+        done_btn = make_button("Done", "primary", card)
+        done_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "done"))
+        actions.addWidget(done_btn)
+
+        tomorrow_btn = make_button("Tomorrow", "", card)
+        tomorrow_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "tomorrow"))
+        actions.addWidget(tomorrow_btn)
+
+        next_week_btn = make_button("Next Week", "", card)
+        next_week_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "next_week"))
+        actions.addWidget(next_week_btn)
+
+        snooze_btn = make_button("Snooze 10 Minutes", "", card)
+        snooze_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "snooze_10m"))
+        actions.addWidget(snooze_btn)
+
+        choose_btn = make_button("Choose Date…", "", card)
+        choose_btn.clicked.connect(lambda _c=False, r=row: self._choose_date_from_due(r))
+        actions.addWidget(choose_btn)
+
+        actions.addStretch(1)
+        lay.addLayout(actions)
+        return card
 
     def _handle_due_action(self, reminder_id: int, action: str) -> None:
         if action == "done":
-            self.store.complete(reminder_id)
+            row = self.store.get(reminder_id)
+            rule = RecurrenceRule.from_json(row["recurrence"]) if row is not None else None
+            next_due = self.store.complete(reminder_id)
+            if next_due is not None and rule is not None:
+                self._show_toast(
+                    f"Next: {format_due_detail(next_due)}",
+                    f"↻ {rule.describe()}",
+                )
         else:
-            self.store.reschedule_preset(reminder_id, action)
+            new_due = self.store.reschedule_preset(reminder_id, action)
+            if new_due is not None:
+                self._show_toast("Rescheduled", format_due_detail(new_due))
         self.displayed_due_ids.discard(reminder_id)
         self._refresh_open_due_window()
 
-    def _choose_date_from_due(self, row: sqlite3.Row) -> None:
+    def _choose_date_from_due(self, row) -> None:
         rid = int(row["id"])
-        parent = self.due_win if (self.due_win and self.due_win.winfo_exists()) else self.root
+        parent = self.due_window if self.due_window is not None else None
 
         def _apply(new_dt: datetime) -> None:
             self.store.reschedule(rid, new_dt)
             self.displayed_due_ids.discard(rid)
             self._refresh_open_due_window()
 
-        ChooseDateDialog(parent, row, _apply)
+        dialog = ChooseDateDialog(parent, row, _apply)
+        dialog.exec()
 
     def _refresh_open_due_window(self) -> None:
         remaining = self.store.due_pending(datetime.now())
         remaining_map = {int(r["id"]): r for r in remaining}
         still_visible = [remaining_map[rid] for rid in list(self.displayed_due_ids) if rid in remaining_map]
-        if still_visible and self.due_win and self.due_win.winfo_exists():
-            self._populate_due_cards(still_visible)
+        if still_visible and self.due_window is not None:
+            self._populate_due_window(still_visible)
         else:
             self._destroy_due_window()
 
@@ -1143,424 +1656,422 @@ class QuickRemindApp:
 
     def _destroy_due_window(self) -> None:
         self.displayed_due_ids.clear()
-        if self.due_win and self.due_win.winfo_exists():
-            self.due_win.destroy()
-        self.due_win = None
-        self.due_cards_frame = None
-        self.due_canvas = None
+        win = self.due_window
+        self.due_window = None
+        if win is not None:
+            try:
+                win.close()
+                win.deleteLater()
+            except Exception:
+                pass
 
     # --- 3. Unified Single-List Management Window ---
 
     def show_list_window(self) -> None:
-        if self.list_win and self.list_win.winfo_exists():
-            self.refresh_list_window()
-            force_foreground_window(self.list_win)
-            if self.list_add_entry:
-                self.list_add_entry.focus_force()
-            return
-
-        win = tk.Toplevel(self.root)
-        self.list_win = win
-        win.title(APP_NAME)
-        win.configure(bg=BG_WINDOW)
-        win.minsize(560, 400)
-        win.protocol("WM_DELETE_WINDOW", self.hide_list_window)
-
-        # Header + Quick-Add bar
-        top = tk.Frame(win, bg=BG_CARD, padx=18, pady=14, highlightthickness=1, highlightbackground=BORDER_LIGHT)
-        top.pack(fill="x")
-
-        title_row = tk.Frame(top, bg=BG_CARD)
-        title_row.pack(fill="x", pady=(0, 8))
-        tk.Label(
-            title_row,
-            text=APP_NAME,
-            font=("Segoe UI", 13, "bold"),
-            bg=BG_CARD,
-            fg=TEXT_PRIMARY,
-        ).pack(side="left")
-
-        self.list_count_var = tk.StringVar(value="")
-        tk.Label(
-            title_row,
-            textvariable=self.list_count_var,
-            font=("Segoe UI", 9),
-            bg=BG_CARD,
-            fg=TEXT_SECONDARY,
-        ).pack(side="left", padx=(10, 0))
-
-        tk.Checkbutton(
-            title_row,
-            text="Show completed",
-            variable=self.show_completed_var,
-            command=self.refresh_list_window,
-            bg=BG_CARD,
-            fg=TEXT_SECONDARY,
-            activebackground=BG_CARD,
-            selectcolor=BG_CARD,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-        ).pack(side="right")
-
-        input_row = tk.Frame(top, bg=BG_CARD)
-        input_row.pack(fill="x")
-        add_entry = tk.Entry(
-            input_row,
-            font=("Segoe UI", 11),
-            relief="solid",
-            bd=1,
-            bg="#FAFBFD",
-            fg=TEXT_PRIMARY,
-            insertbackground=TEXT_PRIMARY,
-        )
-        add_entry.pack(side="left", fill="x", expand=True, ipady=5)
-        self.list_add_entry = add_entry
-
-        make_flat_button(
-            input_row,
-            "Add",
-            command=self._add_from_list_window,
-            primary=True,
-            padx=14,
-            pady=6,
-            font_size=9,
-        ).pack(side="left", padx=(8, 0))
-
-        self.list_preview_var = tk.StringVar(
-            value="Add anything — e.g. “Pay electricity bill Friday”, “Random quote every Sunday”, or an undated note"
-        )
-        tk.Label(
-            top,
-            textvariable=self.list_preview_var,
-            font=("Segoe UI", 8),
-            bg=BG_CARD,
-            fg=TEXT_SECONDARY,
-            anchor="w",
-        ).pack(fill="x", pady=(6, 0))
-
-        add_entry.bind("<Return>", lambda _e: self._add_from_list_window())
-        add_entry.bind("<KeyRelease>", lambda _e: self._update_list_add_preview())
-        win.bind("<Escape>", lambda _e: self.hide_list_window())
-
-        # Scrollable single unified list
-        body = tk.Frame(win, bg=BG_WINDOW, padx=14, pady=10)
-        body.pack(fill="both", expand=True)
-
-        canvas = tk.Canvas(body, bg=BG_WINDOW, highlightthickness=0)
-        scrollbar = tk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        items_frame = tk.Frame(canvas, bg=BG_WINDOW)
-        items_frame.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas_win = canvas.create_window((0, 0), window=items_frame, anchor="nw")
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(canvas_win, width=e.width))
-        canvas.configure(yscrollcommand=scrollbar.set)
-
-        # Smooth mousewheel scrolling inside list window
-        def _on_mousewheel(event) -> None:
-            if canvas.winfo_exists():
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
-        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", _on_mousewheel))
-        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
-
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-        self.list_canvas = canvas
-        self.list_items_frame = items_frame
-
-        self.center_window(win, 650, 540, y_ratio=0.22)
+        if self.list_window is None:
+            self._build_list_window()
         self.refresh_list_window()
-        force_foreground_window(win)
-        self.root.after(80, lambda: win.attributes("-topmost", False) if win.winfo_exists() else None)
-        add_entry.focus_force()
+        win = self.list_window
+        assert win is not None
+        force_foreground_hwnd(int(win.winId()))
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        if self.list_add_input is not None:
+            self.list_add_input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
-    def hide_list_window(self) -> None:
-        if self.list_win and self.list_win.winfo_exists():
-            try:
-                self.list_win.unbind_all("<MouseWheel>")
-            except Exception:
-                pass
-            self.list_win.destroy()
-        self.list_win = None
-        self.list_add_entry = None
-        self.list_preview_var = None
-        self.list_items_frame = None
-        self.list_canvas = None
+    def _build_list_window(self) -> None:
+        win = MainListWindow(lambda: self._shutting_down)
+        self.list_window = win
+        win.setWindowTitle(APP_NAME)
+        win.setWindowIcon(get_app_icon(False))
+        win.setMinimumSize(700, 540)
+        win.resize(780, 620)
+        win.setObjectName("pageRoot")
+
+        central = QWidget(win)
+        central.setObjectName("pageRoot")
+        win.setCentralWidget(central)
+        root_lay = QVBoxLayout(central)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(0)
+
+        # Top white panel: title, checkbox, and quick-add input
+        top = QFrame(central)
+        top.setObjectName("headerPanel")
+        top_lay = QVBoxLayout(top)
+        top_lay.setContentsMargins(20, 16, 20, 14)
+        top_lay.setSpacing(12)
+
+        title_row = QHBoxLayout()
+        title_row.setSpacing(10)
+        title_row.addWidget(make_icon_label(22))
+        app_title = QLabel("QuickRemind")
+        app_title.setObjectName("appTitle")
+        title_row.addWidget(app_title)
+
+        self.list_count_label = QLabel("0 entries")
+        self.list_count_label.setObjectName("muted")
+        title_row.addWidget(self.list_count_label)
+        title_row.addStretch(1)
+
+        self.show_completed_checkbox = QCheckBox("Show completed", top)
+        self.show_completed_checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.show_completed_checkbox.toggled.connect(lambda _checked: self.refresh_list_window())
+        title_row.addWidget(self.show_completed_checkbox)
+        top_lay.addLayout(title_row)
+
+        add_frame = QFrame(top)
+        add_frame.setObjectName("addPanel")
+        add_lay = QVBoxLayout(add_frame)
+        add_lay.setContentsMargins(12, 10, 12, 10)
+        add_lay.setSpacing(6)
+
+        add_row = QHBoxLayout()
+        add_row.setSpacing(8)
+        self.list_add_input = HighlightedLineEdit(
+            placeholder="Add a reminder or note…  e.g. Call dentist in 2 weeks",
+            font_size=11,
+        )
+        add_row.addWidget(self.list_add_input, 1)
+        self.list_add_btn = make_button("Add", "primary", add_frame)
+        self.list_add_btn.setMinimumHeight(38)
+        self.list_add_btn.setMinimumWidth(70)
+        self.list_add_btn.clicked.connect(self._add_from_list_window)
+        add_row.addWidget(self.list_add_btn)
+        add_lay.addLayout(add_row)
+
+        self.list_preview_label = QLabel(
+            "Type naturally — “Call dentist in 2 weeks”, “Review goals every Monday”, "
+            "or paste a quote you want to revisit."
+        )
+        self.list_preview_label.setObjectName("hint")
+        self.list_preview_label.setWordWrap(True)
+        add_lay.addWidget(self.list_preview_label)
+        top_lay.addWidget(add_frame)
+
+        root_lay.addWidget(top)
+
+        # Scrollable unified list area
+        self.list_scroll = QScrollArea(central)
+        self.list_scroll.setWidgetResizable(True)
+        self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_content = QWidget()
+        self.list_content.setObjectName("pageRoot")
+        self.list_cards_layout = QVBoxLayout(self.list_content)
+        self.list_cards_layout.setContentsMargins(18, 14, 18, 20)
+        self.list_cards_layout.setSpacing(8)
+        self.list_cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.list_scroll.setWidget(self.list_content)
+        root_lay.addWidget(self.list_scroll, 1)
+
+        self.list_add_input.submitted.connect(self._add_from_list_window)
+        self.list_add_input.cancelled.connect(win.hide)
+        self.list_add_input.openListRequested.connect(self.list_add_input.setFocus)
+        self.list_add_input.textChanged.connect(self._update_list_add_preview)
+
+        # Keyboard shortcut Ctrl+N to focus quick add
+        shortcut = QShortcut(QKeySequence("Ctrl+N"), win)
+        shortcut.activated.connect(lambda: self.list_add_input.setFocus() if self.list_add_input else None)
 
     def _update_list_add_preview(self) -> None:
-        if not self.list_add_entry or not self.list_preview_var:
+        if self.list_add_input is None or self.list_preview_label is None:
             return
-        text = self.list_add_entry.get().strip()
+        text = self.list_add_input.toPlainText().strip()
         if not text:
-            self.list_preview_var.set(
-                "Add anything — e.g. “Pay electricity bill Friday”, “Random quote every Sunday”, or an undated note"
+            self.list_preview_label.setText(
+                "Type naturally — “Call dentist in 2 weeks”, “Review goals every Monday”, "
+                "or paste a quote you want to revisit."
             )
+            self._set_preview_style(self.list_preview_label, "hint")
             return
         try:
-            parsed = parse_entry(text)
-            self.list_preview_var.set(parsed.preview_text())
+            parsed = parse_entry(text, now=datetime.now())
         except Exception as exc:
-            self.list_preview_var.set(str(exc))
+            self.list_preview_label.setText(str(exc))
+            self.list_preview_label.setObjectName("previewError")
+            self.list_preview_label.style().unpolish(self.list_preview_label)
+            self.list_preview_label.style().polish(self.list_preview_label)
+            return
+
+        if parsed.due_at is None and parsed.recurrence is None:
+            self.list_preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
+            self._set_preview_style(self.list_preview_label, "previewMuted")
+        elif parsed.recurrence is not None:
+            self.list_preview_label.setText(
+                f"↻ {parsed.recurrence.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
+                f"   ·   Saved as: “{parsed.title}”"
+            )
+            self._set_preview_style(self.list_preview_label, "previewOk")
+        else:
+            self.list_preview_label.setText(
+                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”"
+            )
+            self._set_preview_style(self.list_preview_label, "previewOk")
+
+    @staticmethod
+    def _set_preview_style(label: QLabel, object_name: str) -> None:
+        label.setObjectName(object_name)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _add_from_list_window(self) -> None:
-        if not self.list_add_entry:
+        if self.list_add_input is None:
             return
-        text = self.list_add_entry.get().strip()
+        text = self.list_add_input.toPlainText().strip()
         if not text:
             return
-        parsed = parse_entry(text)
+        parsed = parse_entry(text, now=datetime.now())
         self.store.add_parsed(parsed)
-        self.list_add_entry.delete(0, tk.END)
+        self.list_add_input.clear()
         self._update_list_add_preview()
         self.refresh_list_window()
+        self.list_add_input.setFocus()
 
     def refresh_list_window(self) -> None:
-        if not self.list_items_frame or not self.list_items_frame.winfo_exists():
+        if self.list_window is None or self.list_add_input is None:
             return
-        for child in self.list_items_frame.winfo_children():
-            child.destroy()
+        # Keep the quick-add input intact; rebuild only the cards container
+        while self.list_cards_layout.count():
+            item = self.list_cards_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
 
         now = datetime.now()
         pending = self.store.all_pending()
         overdue_count = sum(
             1 for r in pending if r["due_at"] is not None and datetime.fromisoformat(r["due_at"]) <= now
         )
-        if self.list_count_var is not None:
-            if not pending:
-                self.list_count_var.set("0 entries")
-            elif overdue_count:
-                self.list_count_var.set(f"{len(pending)} pending ({overdue_count} overdue)")
-            else:
-                self.list_count_var.set(f"{len(pending)} pending")
+        if not pending:
+            count_text = "0 entries"
+        elif overdue_count:
+            count_text = f"{len(pending)} pending  ·  {overdue_count} overdue"
+        else:
+            count_text = f"{len(pending)} pending"
+        self.list_count_label.setText(count_text)
 
-        if not pending and not self.show_completed_var.get():
-            empty = tk.Frame(self.list_items_frame, bg=BG_WINDOW, pady=48)
-            empty.pack(fill="x")
-            tk.Label(
-                empty,
-                text="Nothing pending.",
-                font=("Segoe UI", 11, "bold"),
-                bg=BG_WINDOW,
-                fg=TEXT_SECONDARY,
-            ).pack()
-            tk.Label(
-                empty,
-                text="Press Ctrl + Alt + Space from anywhere to capture a reminder.",
-                font=("Segoe UI", 9),
-                bg=BG_WINDOW,
-                fg=TEXT_MUTED,
-            ).pack(pady=(4, 0))
+        if not pending and not self.show_completed_checkbox.isChecked():
+            empty = QWidget(self.list_content)
+            el = QVBoxLayout(empty)
+            el.setContentsMargins(20, 60, 20, 40)
+            el.setSpacing(6)
+            el.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            empty_title = QLabel("Nothing pending.")
+            empty_title.setObjectName("sectionTitle")
+            empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            el.addWidget(empty_title)
+            empty_hint = QLabel("Press Ctrl + Alt + Space from anywhere to capture a reminder.")
+            empty_hint.setObjectName("muted")
+            empty_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            empty_hint.setWordWrap(True)
+            el.addWidget(empty_hint)
+            self.list_cards_layout.addWidget(empty)
             return
 
         for row in pending:
-            self._render_entry_row(row, now=now, completed=False)
+            self.list_cards_layout.addWidget(self._build_list_card(row, now=now, completed=False))
 
-        if self.show_completed_var.get():
+        if self.show_completed_checkbox.isChecked():
             completed_rows = self.store.recent_completed(limit=25)
             if completed_rows:
-                tk.Label(
-                    self.list_items_frame,
-                    text="Recently completed",
-                    font=("Segoe UI", 9, "bold"),
-                    bg=BG_WINDOW,
-                    fg=TEXT_MUTED,
-                    anchor="w",
-                    pady=6,
-                ).pack(fill="x", padx=4, pady=(10, 2))
+                header = QLabel("Recently completed")
+                header.setObjectName("muted")
+                self.list_cards_layout.addSpacing(8)
+                self.list_cards_layout.addWidget(header)
                 for row in completed_rows:
-                    self._render_entry_row(row, now=now, completed=True)
+                    self.list_cards_layout.addWidget(
+                        self._build_list_card(row, now=now, completed=True)
+                    )
 
-    def _render_entry_row(self, row: sqlite3.Row, now: datetime, completed: bool) -> None:
+    def _build_list_card(self, row, now: datetime, completed: bool) -> QWidget:
         rid = int(row["id"])
         due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
         rule = RecurrenceRule.from_json(row["recurrence"])
-        is_overdue = (not completed) and (due is not None) and (due <= now)
+        is_overdue = (not completed) and due is not None and due <= now
 
-        bg = "#F8FAFC" if completed else (BG_OVERDUE if is_overdue else BG_CARD)
-        border = BORDER_OVERDUE if is_overdue else BORDER_LIGHT
-
-        card = tk.Frame(
-            self.list_items_frame,
-            bg=bg,
-            padx=12,
-            pady=9,
-            highlightthickness=1,
-            highlightbackground=border,
-        )
-        card.pack(fill="x", pady=3)
-
-        top_line = tk.Frame(card, bg=bg)
-        top_line.pack(fill="x")
-
-        # Left completion button + entry text
+        card = QFrame()
         if completed:
-            done_btn = make_flat_button(
-                top_line,
-                "✓",
-                command=lambda i=rid: self.store.uncomplete(i),
-                padx=7,
-                pady=2,
-                font_size=9,
-            )
-            title_fg = TEXT_MUTED
-            title_font = ("Segoe UI", 10, "overstrike")
+            card.setObjectName("completedCard")
+        elif is_overdue:
+            card.setObjectName("overdueCard")
         else:
-            done_btn = make_flat_button(
-                top_line,
-                "Done",
-                command=lambda i=rid: self._complete_from_list(i),
-                primary=is_overdue,
-                padx=9,
-                pady=3,
-                font_size=8,
-            )
-            title_fg = TEXT_PRIMARY
-            title_font = ("Segoe UI", 10, "bold" if is_overdue else "normal")
+            card.setObjectName("card")
+        card_lay = QHBoxLayout(card)
+        card_lay.setContentsMargins(14, 11, 12, 11)
+        card_lay.setSpacing(12)
 
-        done_btn.pack(side="left", padx=(0, 10), anchor="n")
+        # Left text column
+        text_col = QVBoxLayout()
+        text_col.setSpacing(3)
+        title = QLabel(row["title"])
+        if completed:
+            title.setObjectName("completedTitle")
+        elif is_overdue:
+            title.setObjectName("cardTitleOverdue")
+        else:
+            title.setObjectName("cardTitle")
+        title.setWordWrap(True)
+        title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        text_col.addWidget(title)
 
-        text_col = tk.Frame(top_line, bg=bg)
-        text_col.pack(side="left", fill="x", expand=True)
-
-        title_lbl = tk.Label(
-            text_col,
-            text=row["title"],
-            font=title_font,
-            bg=bg,
-            fg=title_fg,
-            anchor="w",
-            justify="left",
-            wraplength=340,
-        )
-        title_lbl.pack(fill="x")
-
-        # Subtitle line (date / overdue / recurrence / undated)
         meta_parts: list[str] = []
+        meta_state = "cardMeta"
         if completed:
             if row["completed_at"]:
                 comp_dt = datetime.fromisoformat(row["completed_at"])
-                meta_parts.append(f"Completed {format_due_datetime(comp_dt, now=now)}")
+                meta_parts.append(f"Completed {format_due_detail(comp_dt, now=now)}")
         else:
             if due is not None:
-                prefix = "Overdue · " if is_overdue else ""
-                meta_parts.append(f"{prefix}{format_due_datetime(due, now=now)}")
+                if is_overdue:
+                    meta_parts.append(f"Overdue  ·  {format_due_detail(due, now=now)}")
+                else:
+                    meta_parts.append(f"Due {format_due_detail(due, now=now)}")
             else:
                 meta_parts.append("No due date")
             if rule is not None:
                 meta_parts.append(f"↻ {rule.describe()}")
-
+                meta_state = "cardMetaRecur"
         if meta_parts:
-            meta_fg = TEXT_OVERDUE if is_overdue else (TEXT_RECUR if (rule and not completed) else TEXT_SECONDARY)
-            tk.Label(
-                text_col,
-                text="   ·   ".join(meta_parts),
-                font=("Segoe UI", 8),
-                bg=bg,
-                fg=meta_fg,
-                anchor="w",
-            ).pack(fill="x", pady=(2, 0))
+            if is_overdue:
+                meta_state = "cardMetaOverdue"
+            meta_lbl = QLabel("   ·   ".join(meta_parts))
+            meta_lbl.setObjectName(meta_state)
+            meta_lbl.setWordWrap(True)
+            text_col.addWidget(meta_lbl)
+        card_lay.addLayout(text_col, 1)
 
-        # Compact per-row actions on the right
-        btns = tk.Frame(top_line, bg=bg)
-        btns.pack(side="right", anchor="n", padx=(8, 0))
+        # Right action buttons
+        btn_col = QHBoxLayout()
+        btn_col.setSpacing(5)
+        btn_col.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        if not completed:
-            make_flat_button(
-                btns,
-                "Tomorrow",
-                command=lambda i=rid: self._reschedule_from_list(i, "tomorrow"),
-                padx=7,
-                pady=3,
-                font_size=8,
-            ).pack(side="left", padx=(0, 4))
-            make_flat_button(
-                btns,
-                "Date…",
-                command=lambda r=row: self._choose_date_from_list(r),
-                padx=7,
-                pady=3,
-                font_size=8,
-            ).pack(side="left", padx=(0, 4))
-            make_flat_button(
-                btns,
-                "Edit",
-                command=lambda r=row: self._edit_from_list(r),
-                padx=7,
-                pady=3,
-                font_size=8,
-            ).pack(side="left", padx=(0, 4))
+        if completed:
+            undo_btn = make_button("Undo", "rowAction", card)
+            undo_btn.clicked.connect(lambda _c=False, i=rid: self._uncomplete_from_list(i))
+            btn_col.addWidget(undo_btn)
+        else:
+            done_btn = make_button(
+                "Done", "primaryCompact" if is_overdue else "rowAction", card
+            )
+            done_btn.clicked.connect(lambda _c=False, i=rid: self._complete_from_list(i))
+            btn_col.addWidget(done_btn)
 
-        make_flat_button(
-            btns,
-            "Delete",
-            command=lambda i=rid: self._delete_from_list(i),
-            danger=True,
-            padx=7,
-            pady=3,
-            font_size=8,
-        ).pack(side="left")
+            tomorrow_btn = make_button("Tomorrow", "rowAction", card)
+            tomorrow_btn.clicked.connect(lambda _c=False, i=rid: self._reschedule_from_list(i, "tomorrow"))
+            btn_col.addWidget(tomorrow_btn)
+
+            date_btn = make_button("Date…", "rowAction", card)
+            date_btn.clicked.connect(lambda _c=False, r=row: self._choose_date_from_list(r))
+            btn_col.addWidget(date_btn)
+
+            edit_btn = make_button("Edit", "rowAction", card)
+            edit_btn.clicked.connect(lambda _c=False, r=row: self._edit_from_list(r))
+            btn_col.addWidget(edit_btn)
+
+        delete_btn = make_button("Delete", "danger", card)
+        delete_btn.setObjectName("danger")
+        delete_btn.setStyleSheet("padding: 4px 9px; font-size: 12px; border-radius: 6px;")
+        delete_btn.clicked.connect(lambda _c=False, r=row: self._delete_from_list(r))
+        btn_col.addWidget(delete_btn)
+
+        card_lay.addLayout(btn_col)
+        return card
 
     def _complete_from_list(self, reminder_id: int) -> None:
-        self.store.complete(reminder_id)
+        row = self.store.get(reminder_id)
+        rule = RecurrenceRule.from_json(row["recurrence"]) if row is not None else None
+        next_due = self.store.complete(reminder_id)
+        if next_due is not None and rule is not None:
+            self._show_toast(
+                f"Next: {format_due_detail(next_due)}",
+                f"↻ {rule.describe()}",
+            )
         if reminder_id in self.displayed_due_ids:
             self.displayed_due_ids.discard(reminder_id)
             self._refresh_open_due_window()
+        self.refresh_list_window()
+
+    def _uncomplete_from_list(self, reminder_id: int) -> None:
+        self.store.uncomplete(reminder_id)
+        self.refresh_list_window()
 
     def _reschedule_from_list(self, reminder_id: int, preset: str) -> None:
-        self.store.reschedule_preset(reminder_id, preset)
+        new_due = self.store.reschedule_preset(reminder_id, preset)
+        if new_due is not None:
+            self._show_toast("Rescheduled", format_due_detail(new_due))
         if reminder_id in self.displayed_due_ids:
             self.displayed_due_ids.discard(reminder_id)
             self._refresh_open_due_window()
+        self.refresh_list_window()
 
-    def _choose_date_from_list(self, row: sqlite3.Row) -> None:
+    def _choose_date_from_list(self, row) -> None:
         rid = int(row["id"])
-        parent = self.list_win if (self.list_win and self.list_win.winfo_exists()) else self.root
+        parent = self.list_window if self.list_window is not None else None
 
         def _apply(new_dt: datetime) -> None:
             self.store.reschedule(rid, new_dt)
             if rid in self.displayed_due_ids:
                 self.displayed_due_ids.discard(rid)
                 self._refresh_open_due_window()
+            self.refresh_list_window()
 
-        ChooseDateDialog(parent, row, _apply)
+        dialog = ChooseDateDialog(parent, row, _apply)
+        dialog.exec()
 
-    def _edit_from_list(self, row: sqlite3.Row) -> None:
+    def _edit_from_list(self, row) -> None:
         rid = int(row["id"])
-        parent = self.list_win if (self.list_win and self.list_win.winfo_exists()) else self.root
+        parent = self.list_window if self.list_window is not None else None
 
         def _apply(title: str, due: Optional[datetime], rule: Optional[RecurrenceRule]) -> None:
             self.store.update_entry(rid, title, due, rule)
             if rid in self.displayed_due_ids:
                 self.displayed_due_ids.discard(rid)
                 self._refresh_open_due_window()
+            self.refresh_list_window()
 
-        EditEntryDialog(parent, row, _apply)
+        dialog = EditEntryDialog(parent, row, _apply)
+        dialog.exec()
 
-    def _delete_from_list(self, reminder_id: int) -> None:
-        self.store.delete(reminder_id)
-        if reminder_id in self.displayed_due_ids:
-            self.displayed_due_ids.discard(reminder_id)
+    def _delete_from_list(self, row) -> None:
+        rid = int(row["id"])
+        parent = self.list_window if self.list_window is not None else None
+        answer = QMessageBox.question(
+            parent,
+            "Delete entry",
+            f"Delete “{row['title']}”?\n\nThis cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.store.delete(rid)
+        if rid in self.displayed_due_ids:
+            self.displayed_due_ids.discard(rid)
             self._refresh_open_due_window()
+        self.refresh_list_window()
 
-    # --- Window Utilities & Clean Shutdown ---
-
-    @staticmethod
-    def center_window(win: tk.Toplevel, width: int, height: int, y_ratio: float = 0.30) -> None:
-        win.update_idletasks()
-        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
-        x = max(0, (sw - width) // 2)
-        y = max(0, int((sh - height) * y_ratio))
-        win.geometry(f"{width}x{height}+{x}+{y}")
+    # --- Clean Shutdown ---
 
     def exit_app(self) -> None:
-        if not messagebox.askyesno(
-            APP_NAME,
-            "Exit QuickRemind?\n\nDue reminders won't pop up until QuickRemind starts again.",
-        ):
+        box = QMessageBox()
+        box.setWindowTitle(APP_NAME)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("Exit QuickRemind?")
+        box.setInformativeText("Due reminders won't pop up until QuickRemind starts again.")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
             return
         self.shutdown()
+        QApplication.instance().quit() if QApplication.instance() is not None else None
 
     def shutdown(self) -> None:
-        self.shutdown_event.set()
+        self._shutting_down = True
+        try:
+            self._poll_timer.stop()
+        except Exception:
+            pass
         if sys.platform == "win32":
             try:
                 if self.win32_hwnd:
@@ -1569,20 +2080,26 @@ class QuickRemindApp:
                     ctypes.windll.user32.PostThreadMessageW(self.win32_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
-        try:
-            if self.tray_icon:
-                self.tray_icon.stop()
-        except Exception:
-            pass
+        for obj in (self.capture_window, self.due_window, self.list_window, self.toast_window):
+            if obj is not None:
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.hide()
+            except Exception:
+                pass
         try:
             self.store.close()
         except Exception:
             pass
-        try:
-            self.root.destroy()
-        except Exception:
-            pass
 
+
+# ---------------------------------------------------------------------------
+# Single-instance helper & entry point
+# ---------------------------------------------------------------------------
 
 def _acquire_single_instance_or_signal(open_capture: bool = False) -> Optional[int]:
     """Ensure only one QuickRemind background process runs per user session.
@@ -1606,27 +2123,8 @@ def _acquire_single_instance_or_signal(open_capture: bool = False) -> Optional[i
 
 
 def main() -> None:
-    enable_high_dpi()
     if sys.platform != "win32":
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(APP_NAME, "QuickRemind is designed for Windows 11.")
-        root.destroy()
-        return
-
-    if DATEPARSER_IMPORT_ERROR is not None or TRAY_IMPORT_ERROR is not None:
-        root = tk.Tk()
-        root.withdraw()
-        missing = []
-        if DATEPARSER_IMPORT_ERROR is not None:
-            missing.append(f"dateparser: {DATEPARSER_IMPORT_ERROR}")
-        if TRAY_IMPORT_ERROR is not None:
-            missing.append(f"pystray/Pillow: {TRAY_IMPORT_ERROR}")
-        messagebox.showerror(
-            APP_NAME,
-            "QuickRemind is missing required packages. Run install.bat again.\n\n" + "\n".join(missing),
-        )
-        root.destroy()
+        print("QuickRemind is designed for Windows 11.")
         return
 
     want_capture = "--capture" in sys.argv
@@ -1636,15 +2134,29 @@ def main() -> None:
         return
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    root = tk.Tk()
-    app = QuickRemindApp(root)
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(get_app_icon(False))
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
+    app.setStyleSheet(build_stylesheet())
+
+    qr = QuickRemindApp(store=None, start_services=True)
+    app._quickremind = qr  # type: ignore[attr-defined]  # keep a strong reference
+
     if want_capture:
-        root.after(150, app.show_capture)
+        QTimer.singleShot(150, qr.show_capture)
     elif want_list:
-        root.after(150, app.show_list_window)
+        QTimer.singleShot(150, qr.show_list_window)
 
     try:
-        root.mainloop()
+        code = app.exec()
     except Exception as exc:
         log_error(f"Fatal app error: {exc}\n{traceback.format_exc()}")
         raise
@@ -1654,6 +2166,7 @@ def main() -> None:
                 ctypes.windll.kernel32.CloseHandle(mutex_handle)
             except Exception:
                 pass
+    sys.exit(code)
 
 
 if __name__ == "__main__":

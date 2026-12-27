@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import os
 import sqlite3
 import sys
 import tempfile
+import time as time_mod
 import unittest
 from datetime import datetime, time, timedelta
 from pathlib import Path
+
+# Use Qt's offscreen backend so automated tests never disturb the desktop or steal focus.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -20,6 +25,24 @@ loader = importlib.machinery.SourceFileLoader("quickremind_app", str(APP_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 app = importlib.util.module_from_spec(spec)
 loader.exec_module(app)
+
+
+def _qapp():
+    inst = app.QApplication.instance()
+    if inst is None:
+        inst = app.QApplication([])
+    return inst
+
+
+def _pump(qapp, predicate, timeout: float = 2.5) -> bool:
+    deadline = time_mod.time() + timeout
+    while time_mod.time() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return True
+        time_mod.sleep(0.01)
+    qapp.processEvents()
+    return predicate()
 
 
 class NaturalDateParsingTests(unittest.TestCase):
@@ -436,53 +459,116 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
                 store.close()
 
 
-class WindowsUiSmokeTests(unittest.TestCase):
-    def test_tkinter_windows_instantiate_and_operate_cleanly(self) -> None:
+class QtUiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.qapp = _qapp()
+        if not cls.qapp.styleSheet():
+            cls.qapp.setStyleSheet(app.build_stylesheet())
+
+    def test_qt_capture_highlight_popup_and_list_flows(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             store = core.ReminderStore(Path(temp) / "ui.sqlite3")
-            root = app.tk.Tk()
-            root.withdraw()
-            qr = app.QuickRemindApp(root, store=store, start_services=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
             try:
-                # 1. Quick capture flow
+                # 1. Quick capture flow + live inline date highlighting
                 qr.show_capture()
-                self.assertIsNotNone(qr.capture_entry)
-                qr.capture_entry.insert(0, "Call the dentist in two weeks")
-                qr._update_capture_preview()
-                self.assertIn("Call the dentist", qr.capture_preview_var.get())
-                qr.save_capture()
-                self.assertEqual(len(store.all_pending()), 1)
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.capture_window)
+                capture_input = qr.capture_window.input
+                capture_input.setPlainText("Call the dentist in two weeks.")
+                self.qapp.processEvents()
 
-                # 2. Overdue popup flow
+                text = capture_input.toPlainText()
+                highlighted = [text[s:e] for s, e in capture_input.matched_spans]
+                self.assertEqual(highlighted, ["in two weeks"])
+                preview = qr.capture_window.preview_label.text()
+                self.assertIn("Call the dentist", preview)
+                self.assertIn("Due", preview)
+
+                qr.save_capture()
+                self.qapp.processEvents()
+                self.assertEqual(len(store.all_pending()), 1)
+                self.assertIsNone(qr.capture_window)
+
+                # 2. Overdue popup flow: all five action buttons exist and fit
                 overdue_id = store.add("Overdue popup test", due=datetime.now() - timedelta(minutes=10))
                 due_rows = store.due_for_alert(datetime.now(), catch_up=True)
                 qr.present_due_reminders(due_rows)
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.due_window)
                 self.assertIn(overdue_id, qr.displayed_due_ids)
-                # Closing popup must not complete or delete the reminder
-                qr._user_dismiss_due_popup()
-                self.assertEqual(store.get(overdue_id)["status"], "pending")
+                self.assertGreaterEqual(qr.due_window.minimumWidth(), 680)
 
-                # 3. Unified list window flow
+                button_texts = [btn.text() for btn in qr.due_window.findChildren(app.QPushButton)]
+                for expected_label in ("Done", "Tomorrow", "Next Week", "Snooze 10 Minutes", "Choose Date…"):
+                    self.assertIn(expected_label, button_texts)
+
+                # Reschedule via Tomorrow: popup closes and reminder stays pending with new due date
+                qr._handle_due_action(overdue_id, "tomorrow")
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+                rescheduled_row = store.get(overdue_id)
+                self.assertEqual(rescheduled_row["status"], "pending")
+                self.assertGreater(datetime.fromisoformat(rescheduled_row["due_at"]), datetime.now())
+
+                # Closing popup without acting must leave reminder pending
+                overdue_id2 = store.add("Second overdue test", due=datetime.now() - timedelta(minutes=5))
+                more_due = store.due_for_alert(datetime.now(), catch_up=True)
+                qr.present_due_reminders(more_due)
+                self.qapp.processEvents()
+                self.assertIn(overdue_id2, qr.displayed_due_ids)
+                qr._user_dismiss_due_popup()
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+                self.assertEqual(store.get(overdue_id2)["status"], "pending")
+
+                # 3. Unified list window flow + highlighted add bar + wrapping preview
                 qr.show_list_window()
-                self.assertIsNotNone(qr.list_add_entry)
-                qr.list_add_entry.insert(0, "Read weekly quote every Sunday")
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.list_window)
+                self.assertTrue(qr.list_window.isVisible())
+                self.assertTrue(qr.list_preview_label.wordWrap())
+                add_input = qr.list_add_input
+                add_input.setPlainText("Review goals every Monday at 10am")
+                self.qapp.processEvents()
+                add_text = add_input.toPlainText()
+                add_highlighted = [add_text[s:e] for s, e in add_input.matched_spans]
+                self.assertEqual(add_highlighted, ["every Monday", "at 10am"])
+
                 qr._add_from_list_window()
-                self.assertEqual(len(store.all_pending()), 3)
-                qr.hide_list_window()
+                self.qapp.processEvents()
+                self.assertEqual(add_input.toPlainText(), "")
+                pending = store.all_pending()
+                self.assertEqual(len(pending), 4)
+                recurring_row = next(r for r in pending if r["recurrence"])
+                self.assertEqual(recurring_row["title"], "Review goals")
+
+                # Completing a recurring entry keeps it pending and advances to next occurrence
+                before_due = datetime.fromisoformat(recurring_row["due_at"])
+                qr._complete_from_list(int(recurring_row["id"]))
+                self.qapp.processEvents()
+                updated = store.get(int(recurring_row["id"]))
+                self.assertEqual(updated["status"], "pending")
+                self.assertGreater(datetime.fromisoformat(updated["due_at"]), before_due)
+
+                # Closing the list window hides it (keeps app running in tray)
+                qr.list_window.close()
+                self.qapp.processEvents()
+                self.assertFalse(qr.list_window.isVisible())
             finally:
                 qr.shutdown()
+                self.qapp.processEvents()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 message loop test")
     def test_win32_message_host_power_resume_and_ipc(self) -> None:
         import ctypes
-        import time as time_mod
 
         with tempfile.TemporaryDirectory() as temp:
             store = core.ReminderStore(Path(temp) / "win32.sqlite3")
-            root = app.tk.Tk()
-            root.withdraw()
-            qr = app.QuickRemindApp(root, store=store, start_services=False)
-            qr._start_win32_message_host()
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            # register_hotkey=False avoids conflicting with a live QuickRemind instance during tests
+            qr._start_win32_message_host(register_hotkey=False)
             try:
                 deadline = time_mod.time() + 2.0
                 while qr.win32_hwnd is None and time_mod.time() < deadline:
@@ -496,15 +582,15 @@ class WindowsUiSmokeTests(unittest.TestCase):
 
                 user32.PostMessageW(qr.win32_hwnd, app.WM_POWERBROADCAST, app.PBT_APMRESUMEAUTOMATIC, 0)
                 user32.PostMessageW(qr.win32_hwnd, app.WM_APP_SHOW_LIST, 0, 0)
-                time_mod.sleep(0.1)
 
-                events = []
-                while not qr.event_queue.empty():
-                    events.append(qr.event_queue.get_nowait())
-                self.assertIn("system-resume", events)
-                self.assertIn("show-list", events)
+                ok = _pump(
+                    self.qapp,
+                    lambda: "system-resume" in qr.native_events_log and "show-list" in qr.native_events_log,
+                )
+                self.assertTrue(ok, f"Events received: {qr.native_events_log}")
             finally:
                 qr.shutdown()
+                self.qapp.processEvents()
 
 
 if __name__ == "__main__":
