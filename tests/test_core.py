@@ -160,7 +160,7 @@ class NaturalDateParsingTests(unittest.TestCase):
     def test_undated_entries_are_allowed_and_preserved(self) -> None:
         for text in (
             "Call the dentist",
-            "“Simplicity is prerequisite for reliability.” — Edsger Dijkstra",
+            "“Simplicity is prerequisite for reliability.” \u2014 Edsger Dijkstra",
             "May we live in interesting times",
             "Read Meditations by Marcus Aurelius",
             "Good morning quote idea",

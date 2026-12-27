@@ -485,7 +485,7 @@ def _strip_spans_and_clean(original: str, spans: list[tuple[int, int]]) -> str:
     pieces.append(tail)
     title = "".join(pieces)
     title = re.sub(r"\b(?:on|at|in|after|by)\s*$", "", title, flags=re.IGNORECASE)
-    title = re.sub(r"^[\s,.;:\-–—]+|[\s,;:\-–—]+$", "", title)
+    title = re.sub(r"^[\s,.;:\-\u2013\u2014]+|[\s,;:\-\u2013\u2014]+$", "", title)
     title = re.sub(r"\s+([,.!?])", r"\1", title)
     title = re.sub(r"\s+", " ", title).strip()
     return title
