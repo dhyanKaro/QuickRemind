@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time as time_mod
 import unittest
+from unittest import mock
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
@@ -558,6 +559,60 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.list_window.close()
                 self.qapp.processEvents()
                 self.assertFalse(qr.list_window.isVisible())
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_list_scroll_position_preserved_across_row_actions(self) -> None:
+        class _FakeEditDialog:
+            def __init__(self, parent, row, on_save):
+                self.on_save = on_save
+
+            def exec(self):
+                self.on_save("Edited entry", None, None)
+                return app.QDialog.DialogCode.Accepted
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "scroll.sqlite3")
+            ids = [store.add(f"Scroll entry {i:02d}") for i in range(40)]
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+                bar = qr.list_scroll.verticalScrollBar()
+                self.assertGreater(bar.maximum(), 600)
+                bar.setValue(300)
+                self.qapp.processEvents()
+                self.assertEqual(bar.value(), 300)
+
+                # Done removes a non-recurring row from the pending list.
+                qr._complete_from_list(ids[25])
+                self.qapp.processEvents()
+                self.assertEqual(bar.value(), 300)
+
+                # Tomorrow keeps the row pending but triggers a rebuild.
+                qr._reschedule_from_list(ids[26], "tomorrow")
+                self.qapp.processEvents()
+                self.assertEqual(bar.value(), 300)
+
+                # Edit saves and rebuilds the list.
+                with mock.patch.object(app, "EditEntryDialog", _FakeEditDialog):
+                    qr._edit_from_list(store.get(ids[27]))
+                self.qapp.processEvents()
+                self.assertEqual(store.get(ids[27])["title"], "Edited entry")
+                self.assertEqual(bar.value(), 300)
+
+                # Delete removes the entry and keeps the scroll offset.
+                row = store.get(ids[28])
+                with mock.patch.object(
+                    app.QMessageBox,
+                    "question",
+                    return_value=app.QMessageBox.StandardButton.Yes,
+                ):
+                    qr._delete_from_list(row)
+                self.qapp.processEvents()
+                self.assertIsNone(store.get(ids[28]))
+                self.assertEqual(bar.value(), 300)
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

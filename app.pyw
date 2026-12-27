@@ -37,6 +37,8 @@ from core import (  # noqa: E402
 
 try:
     from PySide6.QtCore import (
+        QCoreApplication,
+        QEvent,
         QPoint,
         QPointF,
         QRectF,
@@ -2193,9 +2195,31 @@ class QuickRemindApp(QObject):
         self.refresh_list_window()
         self.list_add_input.setFocus()
 
+    def _settle_list_scroll(self, scroll_pos: int) -> None:
+        # Explicitly show rebuilt widgets and flush pending layout requests so the
+        # scrollbar range is settled before restoring the previous scroll offset.
+        for i in range(self.list_cards_layout.count()):
+            item = self.list_cards_layout.itemAt(i)
+            w = item.widget()
+            if w is not None:
+                w.show()
+        self.list_cards_layout.activate()
+        self.list_content.adjustSize()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        if self.list_scroll is not None:
+            bar = self.list_scroll.verticalScrollBar()
+            if bar is not None:
+                bar.setValue(scroll_pos)
+
     def refresh_list_window(self) -> None:
         if self.list_window is None or self.list_add_input is None:
             return
+        # Preserve vertical scroll position across the destructive card rebuild.
+        scroll_pos = 0
+        if self.list_scroll is not None:
+            bar = self.list_scroll.verticalScrollBar()
+            if bar is not None:
+                scroll_pos = bar.value()
         # Keep the quick-add input intact; rebuild only the cards container
         while self.list_cards_layout.count():
             item = self.list_cards_layout.takeAt(0)
@@ -2232,6 +2256,7 @@ class QuickRemindApp(QObject):
             empty_hint.setWordWrap(True)
             el.addWidget(empty_hint)
             self.list_cards_layout.addWidget(empty)
+            self._settle_list_scroll(0)
             return
 
         for row in pending:
@@ -2248,6 +2273,7 @@ class QuickRemindApp(QObject):
                     self.list_cards_layout.addWidget(
                         self._build_list_card(row, now=now, completed=True)
                     )
+        self._settle_list_scroll(scroll_pos)
 
     def _build_list_card(self, row, now: datetime, completed: bool) -> QWidget:
         rid = int(row["id"])
