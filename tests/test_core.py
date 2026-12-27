@@ -741,6 +741,34 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_tray_left_click_toggles_list_window(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "tray.sqlite3")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                trigger = app.QSystemTrayIcon.ActivationReason.Trigger
+                double_click = app.QSystemTrayIcon.ActivationReason.DoubleClick
+
+                qr._on_tray_activated(trigger)
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.list_window)
+                self.assertTrue(qr.list_window.isVisible())
+
+                qr._on_tray_activated(trigger)
+                self.qapp.processEvents()
+                self.assertFalse(qr.list_window.isVisible())
+
+                qr._on_tray_activated(trigger)
+                self.qapp.processEvents()
+                self.assertTrue(qr.list_window.isVisible())
+
+                qr._on_tray_activated(double_click)
+                self.qapp.processEvents()
+                self.assertTrue(qr.list_window.isVisible())
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_list_scroll_position_preserved_across_row_actions(self) -> None:
         class _FakeEditDialog:
             def __init__(self, parent, row, on_save):

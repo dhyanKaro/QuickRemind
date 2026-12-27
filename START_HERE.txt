@@ -30,7 +30,7 @@ Choose Date rejects times that have already passed instead of rescheduling into 
 Editing an entry's schedule also rejects past times; changing only the text of an overdue entry still saves.
 Closing a popup never deletes or completes your reminder.
 
-Click the QuickRemind system tray icon (or press Ctrl + L in Quick Capture) to open your list.
+Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).

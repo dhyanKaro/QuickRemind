@@ -1662,10 +1662,9 @@ class QuickRemindApp(QObject):
         self._refresh_tray_state()
 
     def _on_tray_activated(self, reason) -> None:
-        if reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_list_window()
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.show_list_window()
 
     def _refresh_tray_state(self) -> None:
@@ -2067,6 +2066,13 @@ class QuickRemindApp(QObject):
         win.activateWindow()
         if self.list_add_input is not None:
             self.list_add_input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+
+    def toggle_list_window(self) -> None:
+        win = self.list_window
+        if win is not None and win.isVisible() and not win.isMinimized():
+            win.hide()
+            return
+        self.show_list_window()
 
     def _build_list_window(self) -> None:
         win = MainListWindow(lambda: self._shutting_down)
