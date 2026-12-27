@@ -12,6 +12,13 @@ from unittest import mock
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
+try:
+    from zoneinfo import ZoneInfo
+
+    EASTERN = ZoneInfo("America/New_York")
+except Exception:  # pragma: no cover - missing IANA timezone data
+    EASTERN = None
+
 # Use Qt's offscreen backend so automated tests never disturb the desktop or steal focus.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -585,6 +592,50 @@ class LocalTimeAndDstTests(unittest.TestCase):
         )
         self.assertEqual(fall_next, datetime(2026, 11, 1, 9, 0, 0))
         self.assertIsNone(fall_next.tzinfo)
+
+    @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
+    def test_relative_hours_use_elapsed_time_across_spring_forward(self) -> None:
+        # 2026-03-08 02:00 EST jumps to 03:00 EDT. 00:30 EST + 2 real hours = 03:30 EDT.
+        entry = core.parse_entry(
+            "Check oven in 2 hours", datetime(2026, 3, 8, 0, 30, 0), tz=EASTERN
+        )
+        self.assertEqual(entry.title, "Check oven")
+        self.assertEqual(entry.due_at, datetime(2026, 3, 8, 3, 30, 0))
+        assert entry.due_at is not None
+        self.assertIsNone(entry.due_at.tzinfo)
+
+    @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
+    def test_relative_hours_use_elapsed_time_across_fall_back(self) -> None:
+        # 2026-11-01 02:00 EDT falls back to 01:00 EST.
+        # 01:30 EDT (fold=0) + 2 real hours = 02:30 EST.
+        entry = core.parse_entry(
+            "Check oven in 2 hours", datetime(2026, 11, 1, 1, 30, 0), tz=EASTERN
+        )
+        self.assertEqual(entry.due_at, datetime(2026, 11, 1, 2, 30, 0))
+
+    @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
+    def test_calendar_day_phrases_keep_local_wall_clock_across_dst(self) -> None:
+        # "in 1 day" is calendar-day arithmetic, not 24 elapsed hours.
+        entry = core.parse_entry(
+            "Pay rent in 1 day at 9am", datetime(2026, 3, 7, 16, 0, 0), tz=EASTERN
+        )
+        self.assertEqual(entry.due_at, datetime(2026, 3, 8, 9, 0, 0))
+
+    @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
+    def test_snooze_ten_minutes_uses_elapsed_time_across_spring_forward(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "snooze.sqlite3", auto_backup=False)
+            try:
+                now = datetime(2026, 3, 8, 1, 55, 0)
+                rid = store.add("Snooze across DST", due=now, now=now)
+                target = store.reschedule_preset(rid, "snooze_10m", now=now, tz=EASTERN)
+                # 01:55 EST + 10 real minutes = 03:05 EDT.
+                self.assertEqual(target, datetime(2026, 3, 8, 3, 5, 0))
+                row = store.get(rid)
+                assert row is not None
+                self.assertEqual(row["due_at"], "2026-03-08T03:05:00")
+            finally:
+                store.close()
 
 
 class QtUiSmokeTests(unittest.TestCase):

@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 import threading
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -171,6 +171,23 @@ def log_error(message: str) -> None:
             handle.write(f"\n[{datetime.now().isoformat(timespec='seconds')}] {message}\n")
     except Exception:
         pass
+
+
+def add_elapsed_local(dt: datetime, delta: timedelta, tz: Optional[tzinfo] = None) -> datetime:
+    """Add an absolute elapsed duration to a local datetime, accounting for DST.
+
+    Naive ``dt`` is interpreted as wall-clock time in ``tz`` (or the system local
+    timezone when ``tz`` is None). ``delta`` is applied to the absolute instant so
+    e.g. "in 2 hours" stays two real hours across a DST transition, and the result
+    is returned as naive local wall-clock time.
+    """
+    if tz is not None:
+        aware = dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+        elapsed = aware.astimezone(timezone.utc) + delta
+        return elapsed.astimezone(tz).replace(tzinfo=None)
+    aware = dt.astimezone()
+    elapsed = aware.astimezone(timezone.utc) + delta
+    return elapsed.astimezone().replace(tzinfo=None)
 
 
 def format_clock_time(t: time) -> str:
@@ -682,6 +699,7 @@ def _extract_date(
     now: datetime,
     explicit_time: Optional[time],
     spans: list[tuple[int, int]],
+    tz: Optional[tzinfo] = None,
 ) -> tuple[Optional[datetime], Optional[date]]:
     """Return (full_due_datetime, date_only) if a date expression is found."""
     eff_time = explicit_time or DEFAULT_REMINDER_TIME
@@ -690,7 +708,7 @@ def _extract_date(
     m = RELATIVE_HALF_HOUR_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         _mask_span(spans, *m.span())
-        due = now + timedelta(minutes=30)
+        due = add_elapsed_local(now, timedelta(minutes=30), tz=tz)
         return due, due.date()
 
     # 2. Relative offsets: "in 10 minutes", "in 2 hours", "in 3 days", "after two weeks", "in 6 months"
@@ -701,13 +719,13 @@ def _extract_date(
             unit = m.group("unit").lower()
             _mask_span(spans, *m.span())
             if unit.startswith("second"):
-                due = now + timedelta(seconds=amount)
+                due = add_elapsed_local(now, timedelta(seconds=amount), tz=tz)
                 return due, due.date()
             if unit.startswith(("minute", "min")):
-                due = now + timedelta(minutes=amount)
+                due = add_elapsed_local(now, timedelta(minutes=amount), tz=tz)
                 return due, due.date()
             if unit.startswith(("hour", "hr")):
-                due = now + timedelta(hours=amount)
+                due = add_elapsed_local(now, timedelta(hours=amount), tz=tz)
                 return due, due.date()
             if unit.startswith("day"):
                 d = now.date() + timedelta(days=amount)
@@ -739,7 +757,7 @@ def _extract_date(
         d = now.date()
         candidate = datetime.combine(d, t)
         if candidate <= now and explicit_time is None:
-            candidate = now + timedelta(hours=1)
+            candidate = add_elapsed_local(now, timedelta(hours=1), tz=tz)
         return candidate, candidate.date()
 
     m = re.search(r"\btoday\b", text, re.IGNORECASE)
@@ -752,7 +770,7 @@ def _extract_date(
         default_today = datetime.combine(d, DEFAULT_REMINDER_TIME)
         if default_today > now:
             return default_today, d
-        return (now + timedelta(hours=1)).replace(second=0, microsecond=0), d
+        return add_elapsed_local(now, timedelta(hours=1), tz=tz).replace(second=0, microsecond=0), d
 
     # 4. ISO date: 2027-01-12
     m = ISO_DATE_RE.search(text)
@@ -851,10 +869,15 @@ _SAFE_DATEPARSER_HINT_RE = re.compile(
 )
 
 
-def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
+def parse_entry(
+    text: str,
+    now: Optional[datetime] = None,
+    tz: Optional[tzinfo] = None,
+) -> ParsedEntry:
     """Parse natural-language reminder entry locally into (title, optional due_at, optional recurrence).
 
     Entries without any date or recurrence expression are valid and saved without a due date.
+    ``tz`` overrides the system local timezone used for elapsed-time phrases (e.g. "in 2 hours").
     """
     now = (now or datetime.now()).replace(microsecond=0)
     left_pad = len(text) - len(text.lstrip())
@@ -875,7 +898,7 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
     spans: list[tuple[int, int]] = []
     explicit_time, _ = _extract_time(original, spans)
     recurrence = _extract_recurrence(original, now, explicit_time, spans)
-    due_dt, explicit_date = _extract_date(original, now, explicit_time, spans)
+    due_dt, explicit_date = _extract_date(original, now, explicit_time, spans, tz=tz)
 
     if recurrence is not None:
         # Lock in an anchor weekday for "every week" / "weekly" so rescheduling one occurrence
@@ -943,7 +966,10 @@ def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
                 if not _SAFE_DATEPARSER_HINT_RE.search(phrase):
                     continue
                 if parsed.tzinfo is not None:
-                    parsed = parsed.astimezone().replace(tzinfo=None)
+                    if tz is not None:
+                        parsed = parsed.astimezone(tz).replace(tzinfo=None)
+                    else:
+                        parsed = parsed.astimezone().replace(tzinfo=None)
                 if parsed.hour or parsed.minute or parsed.second:
                     due_fallback = parsed.replace(microsecond=0)
                 else:
@@ -970,7 +996,12 @@ def parse_reminder(text: str, now: Optional[datetime] = None) -> tuple[str, Opti
     return parsed.title, parsed.due_at
 
 
-def parse_date_input(raw: str, now: Optional[datetime] = None, fallback_time: Optional[time] = None) -> datetime:
+def parse_date_input(
+    raw: str,
+    now: Optional[datetime] = None,
+    fallback_time: Optional[time] = None,
+    tz: Optional[tzinfo] = None,
+) -> datetime:
     """Parse a date/time entered in a Choose Date / Reschedule dialog.
 
     Supports natural language ('tomorrow at 3pm', 'next Tuesday', 'in 3 days', '2027-01-15 14:30', '12/03/2027').
@@ -999,7 +1030,7 @@ def parse_date_input(raw: str, now: Optional[datetime] = None, fallback_time: Op
 
     # Prefix dummy title so parse_entry extracts any date/time cleanly
     probe = f"Item {cleaned}"
-    parsed = parse_entry(probe, now=now)
+    parsed = parse_entry(probe, now=now, tz=tz)
     if parsed.due_at is not None:
         # If user typed a date without an explicit time and we have a fallback_time, preserve fallback_time
         # unless the input actually contained a time or relative minutes/hours.
@@ -1412,7 +1443,11 @@ class ReminderStore:
         return new_due_clean
 
     def reschedule_preset(
-        self, reminder_id: int, preset: str, now: Optional[datetime] = None
+        self,
+        reminder_id: int,
+        preset: str,
+        now: Optional[datetime] = None,
+        tz: Optional[tzinfo] = None,
     ) -> Optional[datetime]:
         """Apply 'snooze_10m', 'tomorrow', or 'next_week' while preserving recurrence."""
         now_dt = (now or datetime.now()).replace(microsecond=0)
@@ -1435,7 +1470,7 @@ class ReminderStore:
                 preferred_time = DEFAULT_REMINDER_TIME
 
             if preset in ("snooze", "snooze_10m"):
-                target = now_dt + timedelta(minutes=10)
+                target = add_elapsed_local(now_dt, timedelta(minutes=10), tz=tz)
             elif preset == "tomorrow":
                 target = datetime.combine(now_dt.date() + timedelta(days=1), preferred_time)
             elif preset == "next_week":
@@ -1554,11 +1589,17 @@ class ReminderStore:
                 (limit,),
             ).fetchall()
 
-    def act(self, reminder_id: int, action: str, now: Optional[datetime] = None) -> None:
+    def act(
+        self,
+        reminder_id: int,
+        action: str,
+        now: Optional[datetime] = None,
+        tz: Optional[tzinfo] = None,
+    ) -> None:
         """Legacy helper supporting 'done', 'snooze', 'tomorrow', 'next_week'."""
         if action == "done":
             self.complete(reminder_id, now=now)
         elif action in ("snooze", "snooze_10m", "tomorrow", "next_week"):
-            self.reschedule_preset(reminder_id, action, now=now)
+            self.reschedule_preset(reminder_id, action, now=now, tz=tz)
         else:
             raise ValueError(f"Unsupported action: {action}")
