@@ -1115,7 +1115,7 @@ class ChooseDateDialog(QDialog):
         outer.addWidget(title_lbl)
 
         hint = QLabel(
-            "Enter a date and optional time — e.g. “tomorrow at 2pm”, “next Tuesday”, "
+            "Enter a date and optional time, e.g. “tomorrow at 2pm”, “next Tuesday”, "
             "“Dec 3”, or “2027-01-15 14:00”."
         )
         hint.setObjectName("hint")
@@ -1232,7 +1232,7 @@ class EditEntryDialog(QDialog):
         outer.addWidget(sched_lbl)
 
         sched_hint = QLabel(
-            "Optional — e.g. “tomorrow at 9am”, “every Monday at 10am”, “2027-01-15 14:00”, "
+            "Optional, e.g. “tomorrow at 9am”, “every Monday at 10am”, “2027-01-15 14:00”, "
             "or leave blank for no due date."
         )
         sched_hint.setObjectName("hint")
@@ -1296,7 +1296,7 @@ class EditEntryDialog(QDialog):
         try:
             due, rule = self._resolve_schedule()
             if due is None and rule is None:
-                self.preview_label.setText("No due date — saved directly to your list.")
+                self.preview_label.setText("No due date; saved directly to your list.")
             elif rule is not None:
                 self.preview_label.setText(f"Next: {format_due_detail(due)}   ·   ↻ {rule.describe()}")
             else:
@@ -1667,9 +1667,9 @@ class QuickRemindApp(QObject):
                 self._last_tray_overdue = has_overdue
                 self.tray_icon.setIcon(get_app_icon(has_overdue))
             if overdue_count > 0:
-                self.tray_icon.setToolTip(f"{APP_NAME} — {overdue_count} due")
+                self.tray_icon.setToolTip(f"{APP_NAME}: {overdue_count} due")
             elif pending_count > 0:
-                self.tray_icon.setToolTip(f"{APP_NAME} — {pending_count} in list")
+                self.tray_icon.setToolTip(f"{APP_NAME}: {pending_count} in list")
             else:
                 self.tray_icon.setToolTip(APP_NAME)
         except Exception:
@@ -1831,7 +1831,7 @@ class QuickRemindApp(QObject):
 
         win = QWidget(None)
         self.due_window = win
-        win.setWindowTitle("QuickRemind — Due")
+        win.setWindowTitle("QuickRemind - Due")
         win.setWindowIcon(get_app_icon(True))
         win.setWindowFlags(
             Qt.WindowType.Window
@@ -2102,7 +2102,7 @@ class QuickRemindApp(QObject):
         add_lay.addLayout(add_row)
 
         self.list_preview_label = QLabel(
-            "Type naturally — “Call dentist in 2 weeks”, “Review goals every Monday”, "
+            "Type naturally: “Call dentist in 2 weeks”, “Review goals every Monday”, "
             "or paste a quote you want to revisit."
         )
         self.list_preview_label.setObjectName("hint")
@@ -2140,7 +2140,7 @@ class QuickRemindApp(QObject):
         text = self.list_add_input.toPlainText().strip()
         if not text:
             self.list_preview_label.setText(
-                "Type naturally — “Call dentist in 2 weeks”, “Review goals every Monday”, "
+                "Type naturally: “Call dentist in 2 weeks”, “Review goals every Monday”, "
                 "or paste a quote you want to revisit."
             )
             self._set_preview_style(self.list_preview_label, "hint")

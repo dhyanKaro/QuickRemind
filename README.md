@@ -4,31 +4,31 @@ A minimal, local-first personal reminder utility for Windows 11 with a clean nat
 
 Press **Ctrl + Alt + Space** from anywhere, type a line in plain English, verify the highlighted date and preview, and press **Enter**.
 
-Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a single entry in one unified list. No projects, tags, priorities, accounts, or cloud services. QuickRemind stores exactly the literal text you type; it never fetches quotes or calls external APIs.
+Everything lives as a single entry in one unified list: tasks, reminders, quotes, notes, and recurring prompts. No projects, tags, priorities, accounts, or cloud services. QuickRemind stores exactly the literal text you type; it never fetches quotes or calls external APIs.
 
 ---
 
 ## Features
 
-- **Instant global capture (`Ctrl + Alt + Space`)** — Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`.
-- **Local natural-language date & recurrence parsing** — Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
+- **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`.
+- **Local natural-language date & recurrence parsing**: Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
   - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`
   - *Times:* `Tomorrow at 9am`, `Friday at 3:30pm`, `Next Tuesday evening`, `Tonight`, `Tomorrow at noon`
   - *Recurring:* `Every day`, `Every week`, `Weekly`, `Every Sunday`, `Every Monday at 10am`, `Every month`, `Every year`
   - *Undated:* Any entry without a date expression is saved cleanly without a due date.
-- **Actionable due popup** — When an entry becomes due, a compact notification window offers one-click actions:
+- **Actionable due popup**: When an entry becomes due, a compact notification window offers one-click actions:
   - **Done** (completes the entry, or automatically schedules the next occurrence if recurring)
   - **Tomorrow**
   - **Next Week**
   - **Snooze 10 Minutes**
   - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets)
   - Closing the popup never deletes or completes your reminder.
-- **Reliable missed-reminder recovery after sleep or restart** — QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
-- **Recurring reminders that stay intact** — Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
-- **Follows Windows light/dark theme automatically** — Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
-- **One clean list** — Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
-- **100% local SQLite storage** — Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades and a single-instance guard.
+- **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
+- **Recurring reminders that stay intact**: Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
+- **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
+- **One clean list**: Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
+- **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades and a single-instance guard.
 
 ---
 
@@ -46,8 +46,8 @@ Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a
 ### Running manually
 - Double-click **`run.bat`** (or run `.\.venv\Scripts\pythonw.exe app.pyw` from inside `quickremind\`).
 - Optional CLI flags when already running or launching:
-  - `run.bat --list` — opens the unified reminder list window.
-  - `run.bat --capture` — opens the floating quick-capture bar.
+  - `run.bat --list`: opens the unified reminder list window.
+  - `run.bat --capture`: opens the floating quick-capture bar.
 
 ### Uninstalling automatic startup
 - Double-click **`uninstall.bat`** to remove the Windows Startup shortcut. Your SQLite database in `%LOCALAPPDATA%\QuickRemind` is preserved.

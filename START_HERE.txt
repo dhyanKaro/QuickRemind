@@ -1,4 +1,4 @@
-QUICKREMIND — WINDOWS 11
+QUICKREMIND: WINDOWS 11
 
 1) Install Python 3.11+ from https://www.python.org/downloads/windows/ (enable Python Launcher).
 2) Keep this folder somewhere permanent, such as Documents\QuickRemind.
@@ -19,7 +19,7 @@ Examples:
 As you type, recognized date, time, and recurrence phrases are highlighted directly in the
 input box, and a preview below shows the exact due date or recurring schedule before saving.
 Date-only entries default to 9:00 AM local time. Entries without a date are saved to your list
-with no due date. QuickRemind never fetches quotes or uses AI—it stores exactly the text you type.
+with no due date. QuickRemind never fetches quotes or uses AI; it stores exactly the text you type.
 
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
 QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choose Date actions.
