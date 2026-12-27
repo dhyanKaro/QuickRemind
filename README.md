@@ -1,16 +1,16 @@
 # QuickRemind
 
-A minimal, local-first personal reminder utility for Windows 11.
+A minimal, local-first personal reminder utility for Windows 11 with a clean native Qt interface.
 
-Press **Ctrl + Alt + Space** from anywhere, type a line in plain English, verify the live preview, and press **Enter**.
+Press **Ctrl + Alt + Space** from anywhere, type a line in plain English, verify the highlighted date and preview, and press **Enter**.
 
-Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a single entry in one unified list. No projects, tags, priorities, accounts, or cloud services.
+Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a single entry in one unified list. No projects, tags, priorities, accounts, or cloud services. QuickRemind stores exactly the literal text you type; it never fetches quotes or calls external APIs.
 
 ---
 
 ## Features
 
-- **Instant global capture (`Ctrl + Alt + Space`)** — Floating always-on-top input window that grabs keyboard focus immediately, previews the parsed schedule as you type, saves on `Enter`, and closes on `Escape`.
+- **Instant global capture (`Ctrl + Alt + Space`)** — Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`.
 - **Local natural-language date & recurrence parsing** — Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
   - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`
@@ -21,12 +21,12 @@ Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a
   - **Done** (completes the entry, or automatically schedules the next occurrence if recurring)
   - **Tomorrow**
   - **Next Week**
-  - **Snooze 10m**
+  - **Snooze 10 Minutes**
   - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets)
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart** — QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Recurring reminders that stay intact** — Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
-- **One clean list** — Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items.
+- **One clean list** — Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
 - **100% local SQLite storage** — Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades and a single-instance guard.
 
 ---
@@ -38,7 +38,7 @@ Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a
 2. Place the `quickremind` folder somewhere permanent (for example `Documents\QuickRemind`).
 3. Double-click **`install.bat`**.
    - Creates an isolated `.venv` virtual environment.
-   - Installs dependencies (`dateparser`, `pystray`, `Pillow`).
+   - Installs dependencies (`dateparser`, `PySide6-Essentials`).
    - Adds a `QuickRemind` shortcut to your Windows Startup folder.
    - Launches QuickRemind in the background.
 
@@ -61,6 +61,7 @@ Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a
 | **`Enter`** (in Quick Capture / Dialogs) | Save entry / confirm reschedule |
 | **`Escape`** (in Quick Capture / List / Dialogs) | Close window without saving |
 | **`Ctrl + L`** (in Quick Capture) | Switch directly to the main reminder list |
+| **`Ctrl + N`** (in Reminder List) | Jump to the quick-add bar |
 | **Left-click Tray Icon** | Open the main reminder list |
 | **Right-click Tray Icon** | Open list, open Quick Capture, or exit QuickRemind |
 
@@ -91,3 +92,11 @@ From the `quickremind` directory:
 - **Requires QuickRemind to be running:** If you explicitly exit QuickRemind from the tray menu, reminders won't pop up until you launch it again (at which point any missed reminders are caught up immediately).
 - **Global shortcut conflicts:** If another running application has already claimed `Ctrl + Alt + Space`, Windows won't allow a second registration; QuickRemind will warn you and remain accessible from the system tray icon and `run.bat --capture`.
 - **Source distribution:** Distributed as clean Python source with `.bat` launchers rather than a code-signed standalone `.exe`, so Python 3.11+ must be installed on the machine.
+
+## Technical Notes
+
+- Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, modern styled controls, custom app/tray icon)
+- SQLite persistence (`core.py`, WAL mode, automatic backup + migration)
+- Windows `RegisterHotKey` global shortcut (`Ctrl + Alt + Space`) and `WM_POWERBROADCAST` sleep-resume listener
+- `dateparser` fallback for uncommon date phrases (core relative/calendar/recurrence expressions parsed deterministically locally)
+- Single-instance guard + IPC to open the list or capture window from a second launch

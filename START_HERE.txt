@@ -12,15 +12,17 @@ Examples:
   Pick up the package next Friday
   Renew passport December 3rd
   Book the trip next year
-  Read this quote every Sunday
+  "Simplicity is prerequisite for reliability." every Sunday
   Review this document every Monday at 10am
   A random thought without a due date
 
-Date-only entries default to 9:00 AM local time. The live preview shows the exact interpreted date
-and recurrence before you press Enter. Entries without a date are saved directly to your list.
+As you type, recognized date, time, and recurrence phrases are highlighted directly in the
+input box, and a preview below shows the exact due date or recurring schedule before saving.
+Date-only entries default to 9:00 AM local time. Entries without a date are saved to your list
+with no due date. QuickRemind never fetches quotes or uses AI—it stores exactly the text you type.
 
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
-QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10m, and Choose Date actions.
+QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choose Date actions.
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon (or press Ctrl + L in Quick Capture) to open your list.
