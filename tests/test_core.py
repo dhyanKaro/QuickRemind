@@ -459,6 +459,83 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_daily_backup_creates_restorable_copy_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "daily.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                store.add("Backup me", due=datetime(2026, 12, 30, 9, 0))
+                backup = store.ensure_daily_backup(now=datetime(2026, 12, 28, 12, 0, 0))
+                self.assertIsNotNone(backup)
+                assert backup is not None
+                self.assertEqual(backup.parent, Path(temp) / "backups")
+                self.assertEqual(backup.name, "daily-20261228.sqlite3")
+                self.assertTrue(backup.exists())
+
+                check_conn = sqlite3.connect(str(backup))
+                try:
+                    rows = check_conn.execute("SELECT title FROM reminders").fetchall()
+                finally:
+                    check_conn.close()
+                self.assertEqual([row[0] for row in rows], ["Backup me"])
+
+                mtime = backup.stat().st_mtime_ns
+                store.add("Added later same day")
+                again = store.ensure_daily_backup(now=datetime(2026, 12, 28, 23, 59, 0))
+                self.assertEqual(again, backup)
+                self.assertEqual(backup.stat().st_mtime_ns, mtime)
+                backup_files = list((Path(temp) / "backups").glob("daily-????????.sqlite3"))
+                self.assertEqual(len(backup_files), 1)
+            finally:
+                store.close()
+
+    def test_daily_backup_rotation_keeps_latest_seven_and_preserves_other_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "rotating.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                store.add("Rotate me")
+                backup_dir = Path(temp) / "backups"
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                unrelated = backup_dir / "notes.txt"
+                unrelated.write_text("keep", encoding="utf-8")
+                migration_backup = backup_dir / "rotating.backup-20261201-120000.sqlite3"
+                migration_backup.write_bytes(b"legacy")
+                for day_num in range(1, 10):
+                    result = store.ensure_daily_backup(now=datetime(2026, 12, day_num, 12, 0, 0))
+                    self.assertIsNotNone(result)
+                names = sorted(p.name for p in backup_dir.glob("rotating-????????.sqlite3"))
+                self.assertEqual(
+                    names,
+                    [f"rotating-2026120{day}.sqlite3" for day in range(3, 10)],
+                )
+                self.assertTrue(unrelated.exists())
+                self.assertTrue(migration_backup.exists())
+            finally:
+                store.close()
+
+    def test_store_open_creates_todays_daily_backup_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "auto.sqlite3"
+            store = core.ReminderStore(db_path)
+            try:
+                stamp = datetime.now().strftime("%Y%m%d")
+                backup = Path(temp) / "backups" / f"auto-{stamp}.sqlite3"
+                self.assertTrue(backup.exists())
+                conn = sqlite3.connect(str(backup))
+                try:
+                    tables = {
+                        row[0]
+                        for row in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    }
+                finally:
+                    conn.close()
+                self.assertIn("reminders", tables)
+            finally:
+                store.close()
+
 
 class QtUiSmokeTests(unittest.TestCase):
     @classmethod
@@ -823,6 +900,23 @@ class QtUiSmokeTests(unittest.TestCase):
         text = widget.toPlainText()
         self.assertEqual([text[s:e] for s, e in widget.matched_spans], ["in two hours"])
         widget.deleteLater()
+
+    def test_poll_runs_daily_backup_at_most_once_per_day(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "pollbackup.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                with mock.patch.object(store, "ensure_daily_backup", return_value=None) as backup_mock:
+                    qr._poll()
+                    qr._poll()
+                    self.assertEqual(backup_mock.call_count, 1)
+                    qr._last_daily_backup_check = None
+                    qr._poll()
+                    self.assertEqual(backup_mock.call_count, 2)
+            finally:
+                qr.set_theme("light")
+                qr.shutdown()
+                self.qapp.processEvents()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 signature test")
     def test_win32_api_signatures_are_64bit_safe(self) -> None:

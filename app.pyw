@@ -1430,6 +1430,7 @@ class QuickRemindApp(QObject):
         self.win32_hwnd: Optional[int] = None
         self._wndproc_ref = None
         self._last_poll_monotonic = time_mod.monotonic()
+        self._last_daily_backup_check = None
 
         # Store change bridge (thread-safe queued signal)
         self._store_bridge = _StoreBridge()
@@ -1697,11 +1698,22 @@ class QuickRemindApp(QObject):
         if self._shutting_down:
             return
         self._sync_system_theme()
+        self._maybe_daily_backup()
         now_mono = time_mod.monotonic()
         elapsed = now_mono - self._last_poll_monotonic
         self._last_poll_monotonic = now_mono
         resumed = elapsed > SLEEP_GAP_THRESHOLD_SECONDS
         self._check_due(catch_up=resumed)
+
+    def _maybe_daily_backup(self) -> None:
+        today = datetime.now().date()
+        if self._last_daily_backup_check == today:
+            return
+        self._last_daily_backup_check = today
+        try:
+            self.store.ensure_daily_backup()
+        except Exception as exc:
+            log_error(f"Daily backup failed: {exc}")
 
     def _check_due(self, catch_up: bool = False) -> None:
         if self._shutting_down:

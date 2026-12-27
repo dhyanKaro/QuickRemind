@@ -26,6 +26,8 @@ DEFAULT_REMINDER_TIME = time(9, 0)
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
 DB_PATH = APP_DIR / "quickremind.sqlite3"
 LOG_PATH = APP_DIR / "quickremind.log"
+BACKUP_DIR_NAME = "backups"
+KEEP_DAILY_BACKUPS = 7
 
 WEEKDAY_PREFIXES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -1023,7 +1025,7 @@ def parse_date_input(raw: str, now: Optional[datetime] = None, fallback_time: Op
 class ReminderStore:
     """Thread-safe local SQLite storage for QuickRemind entries."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, auto_backup: bool = True):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -1035,6 +1037,8 @@ class ReminderStore:
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.execute("PRAGMA busy_timeout=5000")
             self._init_or_migrate()
+            if auto_backup:
+                self.ensure_daily_backup()
 
     def add_listener(self, callback: Callable[[], None]) -> None:
         self._listeners.append(callback)
@@ -1092,6 +1096,83 @@ class ReminderStore:
             except Exception as exc:
                 log_error(f"Database backup warning: {exc}")
                 return None
+
+    def ensure_daily_backup(
+        self,
+        now: Optional[datetime] = None,
+        backup_dir: Optional[Path] = None,
+        keep: int = KEEP_DAILY_BACKUPS,
+    ) -> Optional[Path]:
+        """Create at most one consistent daily backup in `backups/` and prune older copies."""
+        keep = max(1, int(keep))
+        now_dt = now or datetime.now()
+        target_dir = Path(backup_dir) if backup_dir is not None else self.path.parent / BACKUP_DIR_NAME
+        stamp = now_dt.strftime("%Y%m%d")
+        backup_name = f"{self.path.stem}-{stamp}{self.path.suffix}"
+        backup_path = target_dir / backup_name
+        with self.lock:
+            try:
+                if not self.path.exists() or self.path.stat().st_size == 0:
+                    return None
+                target_dir.mkdir(parents=True, exist_ok=True)
+                if not backup_path.exists():
+                    temp_path = target_dir / f".{backup_name}.tmp"
+                    try:
+                        if temp_path.exists():
+                            temp_path.unlink()
+                        self.conn.commit()
+                        backup_conn = sqlite3.connect(str(temp_path))
+                        try:
+                            with backup_conn:
+                                self.conn.backup(backup_conn)
+                        finally:
+                            backup_conn.close()
+                        temp_path.replace(backup_path)
+                    except Exception:
+                        try:
+                            temp_path.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                        try:
+                            shutil.copy2(self.path, backup_path)
+                        except Exception as exc:
+                            log_error(f"Daily backup warning: {exc}")
+                            return None
+                self._prune_daily_backups(target_dir, keep)
+                return backup_path if backup_path.exists() else None
+            except Exception as exc:
+                log_error(f"Daily backup warning: {exc}")
+                return None
+
+    def _prune_daily_backups(self, backup_dir: Path, keep: int) -> None:
+        prefix = f"{self.path.stem}-"
+        suffix = self.path.suffix
+        candidates: list[Path] = []
+        try:
+            entries = list(backup_dir.iterdir())
+        except OSError:
+            return
+        for item in entries:
+            try:
+                if not item.is_file():
+                    continue
+            except OSError:
+                continue
+            name = item.name
+            if not name.startswith(prefix):
+                continue
+            if suffix and not name.endswith(suffix):
+                continue
+            end = len(name) - len(suffix) if suffix else len(name)
+            middle = name[len(prefix):end]
+            if len(middle) == 8 and middle.isdigit():
+                candidates.append(item)
+        candidates.sort(key=lambda path: path.name)
+        for old_backup in candidates[:-keep]:
+            try:
+                old_backup.unlink()
+            except OSError as exc:
+                log_error(f"Daily backup cleanup warning: {exc}")
 
     def _create_v2_schema(self) -> None:
         self.conn.execute(
