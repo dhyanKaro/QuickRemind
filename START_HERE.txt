@@ -1,0 +1,27 @@
+QUICKREMIND — WINDOWS 11
+
+1) Install Python 3.11+ from https://www.python.org/downloads/windows/ (enable Python Launcher).
+2) Keep this folder somewhere permanent, such as Documents\QuickRemind.
+3) Double-click install.bat.
+4) Press Ctrl + Alt + Space anywhere to capture a reminder, thought, or recurring message.
+
+Examples:
+  Call John in 10 days
+  Dentist after two weeks
+  Pay rent tomorrow at 9am
+  Pick up the package next Friday
+  Renew passport December 3rd
+  Book the trip next year
+  Read this quote every Sunday
+  Review this document every Monday at 10am
+  A random thought without a due date
+
+Date-only entries default to 9:00 AM local time. The live preview shows the exact interpreted date
+and recurrence before you press Enter. Entries without a date are saved directly to your list.
+
+When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
+QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10m, and Choose Date actions.
+Closing a popup never deletes or completes your reminder.
+
+Click the QuickRemind system tray icon (or press Ctrl + L in Quick Capture) to open your list.
+To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).

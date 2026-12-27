@@ -1,0 +1,93 @@
+# QuickRemind
+
+A minimal, local-first personal reminder utility for Windows 11.
+
+Press **Ctrl + Alt + Space** from anywhere, type a line in plain English, verify the live preview, and press **Enter**.
+
+Everything—tasks, reminders, quotes, notes, and recurring prompts—lives as a single entry in one unified list. No projects, tags, priorities, accounts, or cloud services.
+
+---
+
+## Features
+
+- **Instant global capture (`Ctrl + Alt + Space`)** — Floating always-on-top input window that grabs keyboard focus immediately, previews the parsed schedule as you type, saves on `Enter`, and closes on `Escape`.
+- **Local natural-language date & recurrence parsing** — Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
+  - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`
+  - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`
+  - *Times:* `Tomorrow at 9am`, `Friday at 3:30pm`, `Next Tuesday evening`, `Tonight`, `Tomorrow at noon`
+  - *Recurring:* `Every day`, `Every week`, `Weekly`, `Every Sunday`, `Every Monday at 10am`, `Every month`, `Every year`
+  - *Undated:* Any entry without a date expression is saved cleanly without a due date.
+- **Actionable due popup** — When an entry becomes due, a compact notification window offers one-click actions:
+  - **Done** (completes the entry, or automatically schedules the next occurrence if recurring)
+  - **Tomorrow**
+  - **Next Week**
+  - **Snooze 10m**
+  - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets)
+  - Closing the popup never deletes or completes your reminder.
+- **Reliable missed-reminder recovery after sleep or restart** — QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
+- **Recurring reminders that stay intact** — Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
+- **One clean list** — Click the QuickRemind tray icon (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items.
+- **100% local SQLite storage** — Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades and a single-instance guard.
+
+---
+
+## Installation & Running on Windows 11
+
+### First-time setup (with automatic Windows startup)
+1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/) (keep the **Python Launcher (`py`)** option enabled).
+2. Place the `quickremind` folder somewhere permanent (for example `Documents\QuickRemind`).
+3. Double-click **`install.bat`**.
+   - Creates an isolated `.venv` virtual environment.
+   - Installs dependencies (`dateparser`, `pystray`, `Pillow`).
+   - Adds a `QuickRemind` shortcut to your Windows Startup folder.
+   - Launches QuickRemind in the background.
+
+### Running manually
+- Double-click **`run.bat`** (or run `.\.venv\Scripts\pythonw.exe app.pyw` from inside `quickremind\`).
+- Optional CLI flags when already running or launching:
+  - `run.bat --list` — opens the unified reminder list window.
+  - `run.bat --capture` — opens the floating quick-capture bar.
+
+### Uninstalling automatic startup
+- Double-click **`uninstall.bat`** to remove the Windows Startup shortcut. Your SQLite database in `%LOCALAPPDATA%\QuickRemind` is preserved.
+
+---
+
+## Keyboard Shortcuts & Controls
+
+| Shortcut / Control | Action |
+| --- | --- |
+| **`Ctrl + Alt + Space`** (Global) | Open floating Quick Capture from any app |
+| **`Enter`** (in Quick Capture / Dialogs) | Save entry / confirm reschedule |
+| **`Escape`** (in Quick Capture / List / Dialogs) | Close window without saving |
+| **`Ctrl + L`** (in Quick Capture) | Switch directly to the main reminder list |
+| **Left-click Tray Icon** | Open the main reminder list |
+| **Right-click Tray Icon** | Open list, open Quick Capture, or exit QuickRemind |
+
+---
+
+## Default Date Rules
+
+- **Date-only entries** default to **9:00 AM** local time.
+- **Time-of-day words:** `morning` → 9:00 AM, `afternoon` → 2:00 PM, `evening` → 6:00 PM, `tonight` → 8:00 PM.
+- **Month/day without a year** (e.g. `December 3rd`) automatically selects the next future occurrence.
+- **Numeric slash dates** (`12/03/2027` or `12/03`) use `MM/DD/YYYY` (`MM/DD`) format.
+
+---
+
+## Running Automated Tests
+
+From the `quickremind` directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+---
+
+## Known Limitations
+
+- **Does not wake a sleeping PC:** By design, QuickRemind does not use wake timers or sound alarms while Windows is asleep; it catches up as soon as Windows resumes or QuickRemind starts.
+- **Requires QuickRemind to be running:** If you explicitly exit QuickRemind from the tray menu, reminders won't pop up until you launch it again (at which point any missed reminders are caught up immediately).
+- **Global shortcut conflicts:** If another running application has already claimed `Ctrl + Alt + Space`, Windows won't allow a second registration; QuickRemind will warn you and remain accessible from the system tray icon and `run.bat --capture`.
+- **Source distribution:** Distributed as clean Python source with `.bat` launchers rather than a code-signed standalone `.exe`, so Python 3.11+ must be installed on the machine.

@@ -1,0 +1,1454 @@
+"""Core logic for QuickRemind: natural-language date/recurrence parsing and SQLite persistence."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+try:
+    from dateparser.search import search_dates
+except Exception as exc:  # pragma: no cover
+    search_dates = None
+    DATEPARSER_IMPORT_ERROR: Optional[Exception] = exc
+else:
+    DATEPARSER_IMPORT_ERROR = None
+
+APP_NAME = "QuickRemind"
+DEFAULT_REMINDER_TIME = time(9, 0)
+
+APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
+DB_PATH = APP_DIR / "quickremind.sqlite3"
+LOG_PATH = APP_DIR / "quickremind.log"
+
+WEEKDAY_PREFIXES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+MONTH_MAP = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+NUMBER_WORDS = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
+    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+    "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
+    "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+    "eighty": 80, "ninety": 90,
+}
+
+TIME_OF_DAY_MAP = {
+    "morning": time(9, 0),
+    "afternoon": time(14, 0),
+    "evening": time(18, 0),
+    "night": time(20, 0),
+}
+
+# --- Compiled Regexes ---
+
+TIME_AMPM_RE = re.compile(
+    r"\b(?:at\s+)?(?P<hour>\d{1,2})(?:[:.](?P<minute>[0-5]\d))?\s*"
+    r"(?P<ampm>a\.?m\.?|p\.?m\.?)(?=\b|\s|$|[,.!?])",
+    re.IGNORECASE,
+)
+TIME_24_RE = re.compile(
+    r"\bat\s+(?P<hour>(?:[01]?\d|2[0-3]))[:.](?P<minute>[0-5]\d)\b",
+    re.IGNORECASE,
+)
+TIME_BARE_AT_RE = re.compile(
+    r"\bat\s+(?P<hour>1[0-2]|[1-9])(?::(?P<minute>[0-5]\d))?\b(?!\s*(?:a\.?m\.?|p\.?m\.?|\d|/|-\d))",
+    re.IGNORECASE,
+)
+TIME_SPECIAL_RE = re.compile(
+    r"\b(?:at\s+)?(?P<special>noon|midnight)\b",
+    re.IGNORECASE,
+)
+TIME_OF_DAY_RE = re.compile(
+    r"\b(?:in\s+the\s+|at\s+)?(?P<tod>morning|afternoon|evening)\b",
+    re.IGNORECASE,
+)
+
+# Recurrence patterns
+RECUR_SHORTHAND_RE = re.compile(
+    r"\b(?P<kind>daily|weekly|monthly|yearly|annually)\b",
+    re.IGNORECASE,
+)
+RECUR_WEEKDAY_RE = re.compile(
+    r"\bevery\s+(?:(?P<other>other)\s+)?"
+    r"(?P<weekday>mon(?:day)?s?|tue(?:sday)?s?|wed(?:nesday)?s?|"
+    r"thu(?:rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b",
+    re.IGNORECASE,
+)
+RECUR_WEEKDAYS_SET_RE = re.compile(
+    r"\b(?:every\s+weekday|on\s+weekdays|weekdays)\b",
+    re.IGNORECASE,
+)
+RECUR_INTERVAL_RE = re.compile(
+    r"\bevery\s+(?:(?P<other>other)\s+|(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s+)?"
+    r"(?P<unit>days?|weeks?|months?|years?)"
+    r"(?:\s+on\s+the\s+(?P<dom>\d{1,2})(?:st|nd|rd|th)?)?\b",
+    re.IGNORECASE,
+)
+RECUR_MONTH_DAY_RE = re.compile(
+    r"\bevery\s+(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+    r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+    r"nov(?:ember)?|dec(?:ember)?)\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?\b",
+    re.IGNORECASE,
+)
+RECUR_DOM_ONLY_RE = re.compile(
+    r"\bevery\s+(?P<dom>\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+the\s+month)?\b",
+    re.IGNORECASE,
+)
+RECUR_TOD_DAILY_RE = re.compile(
+    r"\bevery\s+(?P<tod>morning|afternoon|evening|night)\b",
+    re.IGNORECASE,
+)
+
+# Relative and calendar date patterns
+RELATIVE_RE = re.compile(
+    r"\b(?:in|after)\s+(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s+"
+    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
+RELATIVE_HALF_HOUR_RE = re.compile(
+    r"\b(?:in|after)\s+(?:half\s+an\s+hour|an?\s+half\s+hour)\b",
+    re.IGNORECASE,
+)
+MONTH_NAME_PAT = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+    r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+    r"nov(?:ember)?|dec(?:ember)?)"
+)
+MONTH_DAY_RE = re.compile(
+    rf"\b(?:on\s+)?(?P<month>{MONTH_NAME_PAT})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
+    r"(?:,?\s+(?P<year>\d{4}))?\b",
+    re.IGNORECASE,
+)
+DAY_MONTH_RE = re.compile(
+    rf"\b(?:on\s+)?(?:the\s+)?(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<month>{MONTH_NAME_PAT})\.?"
+    r"(?:,?\s+(?P<year>\d{4}))?\b",
+    re.IGNORECASE,
+)
+ISO_DATE_RE = re.compile(
+    r"\b(?:on\s+)?(?P<year>\d{4})-(?P<month>0?[1-9]|1[0-2])-(?P<day>0?[1-9]|[12]\d|3[01])\b",
+    re.IGNORECASE,
+)
+SLASH_DATE_RE = re.compile(
+    r"\b(?:on\s+)?(?P<month>0?[1-9]|1[0-2])/(?P<day>0?[1-9]|[12]\d|3[01])(?:/(?P<year>\d{2}|\d{4}))?\b",
+    re.IGNORECASE,
+)
+WEEKDAY_RE = re.compile(
+    r"\b(?:on\s+)?(?:(?P<mod>next|this)\s+)?(?P<weekday>mon(?:day)?|tue(?:sday)?|"
+    r"wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
+    re.IGNORECASE,
+)
+
+
+def log_error(message: str) -> None:
+    try:
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        with LOG_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n[{datetime.now().isoformat(timespec='seconds')}] {message}\n")
+    except Exception:
+        pass
+
+
+def format_clock_time(t: time) -> str:
+    hour12 = t.hour % 12 or 12
+    ampm = "AM" if t.hour < 12 else "PM"
+    return f"{hour12}:{t.minute:02d} {ampm}"
+
+
+def format_due_datetime(due: Optional[datetime], now: Optional[datetime] = None) -> str:
+    if due is None:
+        return "No date"
+    now = now or datetime.now()
+    clock = format_clock_time(due.time())
+    delta_days = (due.date() - now.date()).days
+    if delta_days == 0:
+        return f"Today at {clock}"
+    if delta_days == 1:
+        return f"Tomorrow at {clock}"
+    if delta_days == -1:
+        return f"Yesterday at {clock}"
+    if due.year == now.year:
+        return f"{due.strftime('%a, %b')} {due.day} at {clock}"
+    return f"{due.strftime('%a, %b')} {due.day}, {due.year} at {clock}"
+
+
+def parse_number(value: str) -> Optional[int]:
+    cleaned = value.lower().strip().replace("-", " ")
+    if cleaned.isdigit():
+        return int(cleaned)
+    if cleaned in NUMBER_WORDS:
+        return NUMBER_WORDS[cleaned]
+    if " " in cleaned:
+        parts = [p for p in cleaned.split() if p != "and"]
+        if not parts:
+            return None
+        total = 0
+        for part in parts:
+            if part in NUMBER_WORDS:
+                total += NUMBER_WORDS[part]
+            else:
+                return None
+        return total or None
+    return None
+
+
+def last_day_of_month(year: int, month: int) -> int:
+    if month == 12:
+        next_month = date(year + 1, 1, 1)
+    else:
+        next_month = date(year, month + 1, 1)
+    return (next_month - timedelta(days=1)).day
+
+
+def add_months(day: date, months: int, preferred_day: Optional[int] = None) -> date:
+    month_index = day.month - 1 + months
+    year = day.year + month_index // 12
+    month = month_index % 12 + 1
+    target_day = preferred_day if preferred_day is not None else day.day
+    return date(year, month, min(target_day, last_day_of_month(year, month)))
+
+
+def safe_date(year: int, month: int, day: int) -> Optional[date]:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+# --- Recurrence Engine ---
+
+@dataclass(frozen=True)
+class RecurrenceRule:
+    freq: str  # "daily", "weekly", "weekdays", "monthly", "yearly"
+    interval: int = 1
+    weekday: Optional[int] = None  # 0=Mon .. 6=Sun
+    day_of_month: Optional[int] = None  # 1..31
+    month: Optional[int] = None  # 1..12
+    time_str: str = "09:00"  # HH:MM
+
+    @property
+    def anchor_time(self) -> time:
+        parts = self.time_str.split(":")
+        return time(int(parts[0]), int(parts[1]))
+
+    def to_json(self) -> str:
+        payload: dict[str, Any] = {
+            "freq": self.freq,
+            "interval": self.interval,
+            "time": self.time_str,
+        }
+        if self.weekday is not None:
+            payload["weekday"] = self.weekday
+        if self.day_of_month is not None:
+            payload["day_of_month"] = self.day_of_month
+        if self.month is not None:
+            payload["month"] = self.month
+        return json.dumps(payload, separators=(",", ":"))
+
+    @classmethod
+    def from_json(cls, raw: Optional[str]) -> Optional["RecurrenceRule"]:
+        if not raw:
+            return None
+        data = json.loads(raw)
+        return cls(
+            freq=str(data["freq"]),
+            interval=max(1, int(data.get("interval", 1))),
+            weekday=int(data["weekday"]) if data.get("weekday") is not None else None,
+            day_of_month=int(data["day_of_month"]) if data.get("day_of_month") is not None else None,
+            month=int(data["month"]) if data.get("month") is not None else None,
+            time_str=str(data.get("time", "09:00")),
+        )
+
+    def describe(self) -> str:
+        clock = format_clock_time(self.anchor_time)
+        if self.freq == "daily":
+            base = "Every day" if self.interval == 1 else f"Every {self.interval} days"
+        elif self.freq == "weekdays":
+            base = "Every weekday"
+        elif self.freq == "weekly":
+            if self.weekday is not None:
+                wname = WEEKDAY_NAMES[self.weekday]
+                base = f"Every {wname}" if self.interval == 1 else f"Every {self.interval} weeks on {wname}"
+            else:
+                base = "Every week" if self.interval == 1 else f"Every {self.interval} weeks"
+        elif self.freq == "monthly":
+            base = "Every month" if self.interval == 1 else f"Every {self.interval} months"
+        elif self.freq == "yearly":
+            base = "Every year" if self.interval == 1 else f"Every {self.interval} years"
+        else:
+            base = "Recurring"
+        return f"{base} at {clock}"
+
+    def first_occurrence(self, now: datetime, explicit_date: Optional[date] = None) -> datetime:
+        t = self.anchor_time
+        if explicit_date is not None:
+            candidate = datetime.combine(explicit_date, t)
+            if candidate > now:
+                return candidate
+        if self.freq == "daily":
+            candidate = datetime.combine(now.date(), t)
+            if candidate <= now:
+                candidate += timedelta(days=1)
+            return candidate
+        if self.freq == "weekdays":
+            d = now.date()
+            while True:
+                if d.weekday() < 5:
+                    candidate = datetime.combine(d, t)
+                    if candidate > now:
+                        return candidate
+                d += timedelta(days=1)
+        if self.freq == "weekly":
+            target_wd = self.weekday if self.weekday is not None else now.weekday()
+            delta = (target_wd - now.weekday()) % 7
+            candidate = datetime.combine(now.date() + timedelta(days=delta), t)
+            if candidate <= now:
+                candidate += timedelta(days=7)
+            return candidate
+        if self.freq == "monthly":
+            dom = self.day_of_month or now.day
+            clamped = min(dom, last_day_of_month(now.year, now.month))
+            candidate = datetime.combine(date(now.year, now.month, clamped), t)
+            if candidate <= now:
+                next_m = add_months(date(now.year, now.month, 1), 1, preferred_day=dom)
+                candidate = datetime.combine(next_m, t)
+            return candidate
+        if self.freq == "yearly":
+            m = self.month or now.month
+            dom = self.day_of_month or now.day
+            clamped = min(dom, last_day_of_month(now.year, m))
+            candidate = datetime.combine(date(now.year, m, clamped), t)
+            if candidate <= now:
+                next_y = now.year + 1
+                clamped_next = min(dom, last_day_of_month(next_y, m))
+                candidate = datetime.combine(date(next_y, m, clamped_next), t)
+            return candidate
+        return datetime.combine(now.date() + timedelta(days=1), t)
+
+    def next_occurrence(self, current_due: Optional[datetime], now: datetime) -> datetime:
+        """Advance to the next future occurrence without losing the underlying schedule."""
+        t = self.anchor_time
+        base_date = current_due.date() if current_due else now.date()
+
+        if self.freq == "daily":
+            d = base_date + timedelta(days=self.interval)
+            candidate = datetime.combine(d, t)
+            while candidate <= now:
+                d += timedelta(days=self.interval)
+                candidate = datetime.combine(d, t)
+            return candidate
+
+        if self.freq == "weekdays":
+            d = max(base_date, now.date()) + timedelta(days=1)
+            while True:
+                if d.weekday() < 5:
+                    candidate = datetime.combine(d, t)
+                    if candidate > now:
+                        return candidate
+                d += timedelta(days=1)
+
+        if self.freq == "weekly":
+            if self.weekday is not None:
+                # Anchor strictly to the configured weekday.
+                # If current_due was rescheduled off-schedule (e.g. Monday moved to Wednesday)
+                # and completed on Wednesday, schedule the upcoming Monday strictly after now.
+                ref_date = max(base_date, now.date())
+                delta = (self.weekday - ref_date.weekday()) % 7
+                if delta == 0:
+                    delta = 7 * self.interval
+                elif self.interval > 1:
+                    delta += 7 * (self.interval - 1)
+                candidate = datetime.combine(ref_date + timedelta(days=delta), t)
+                while candidate <= now:
+                    candidate += timedelta(days=7 * self.interval)
+                return candidate
+            else:
+                d = base_date + timedelta(weeks=self.interval)
+                candidate = datetime.combine(d, t)
+                while candidate <= now:
+                    d += timedelta(weeks=self.interval)
+                    candidate = datetime.combine(d, t)
+                return candidate
+
+        if self.freq == "monthly":
+            dom = self.day_of_month or base_date.day
+            d = add_months(date(base_date.year, base_date.month, 1), self.interval, preferred_day=dom)
+            candidate = datetime.combine(d, t)
+            while candidate <= now:
+                d = add_months(date(d.year, d.month, 1), self.interval, preferred_day=dom)
+                candidate = datetime.combine(d, t)
+            return candidate
+
+        if self.freq == "yearly":
+            m = self.month or base_date.month
+            dom = self.day_of_month or base_date.day
+            year = base_date.year + self.interval
+            candidate = datetime.combine(date(year, m, min(dom, last_day_of_month(year, m))), t)
+            while candidate <= now:
+                year += self.interval
+                candidate = datetime.combine(date(year, m, min(dom, last_day_of_month(year, m))), t)
+            return candidate
+
+        return datetime.combine(now.date() + timedelta(days=1), t)
+
+
+# --- Natural-Language Entry Parser ---
+
+@dataclass(frozen=True)
+class ParsedEntry:
+    title: str
+    due_at: Optional[datetime]
+    recurrence: Optional[RecurrenceRule] = None
+
+    def preview_text(self, now: Optional[datetime] = None) -> str:
+        if self.due_at is None and self.recurrence is None:
+            return f"{self.title}   ·   No due date (saved to list)"
+        due_label = format_due_datetime(self.due_at, now=now)
+        if self.recurrence is not None:
+            return f"{self.title}   ·   {due_label}   (↻ {self.recurrence.describe()})"
+        return f"{self.title}   ·   {due_label}"
+
+
+def _mask_span(spans: list[tuple[int, int]], start: int, end: int) -> None:
+    spans.append((start, end))
+
+
+def _overlaps(spans: list[tuple[int, int]], start: int, end: int) -> bool:
+    return any(not (end <= s or start >= e) for s, e in spans)
+
+
+def _strip_spans_and_clean(original: str, spans: list[tuple[int, int]]) -> str:
+    if not spans:
+        return re.sub(r"\s+", " ", original).strip()
+    merged: list[list[int]] = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+
+    pieces: list[str] = []
+    cursor = 0
+    for s, e in merged:
+        # Also consume an immediate preceding preposition like "on ", "at ", "by ", "starting "
+        prefix_slice = original[cursor:s]
+        prep_match = re.search(r"(?:^|\s)(?:on|at|by|starting)\s+$", prefix_slice, re.IGNORECASE)
+        if prep_match:
+            trim_start = cursor + prep_match.start()
+            pieces.append(original[cursor:trim_start])
+            pieces.append(" ")
+        else:
+            pieces.append(prefix_slice)
+            pieces.append(" ")
+        cursor = e
+
+    # If the final matched date/time span went right up to trailing punctuation (e.g. "in 10 days."),
+    # drop that sentence-ending period so "Call John in 10 days." becomes "Call John".
+    tail = original[cursor:]
+    if re.fullmatch(r"\s*[.,;]+", tail):
+        tail = ""
+    pieces.append(tail)
+    title = "".join(pieces)
+    title = re.sub(r"\b(?:on|at|in|after|by)\s*$", "", title, flags=re.IGNORECASE)
+    title = re.sub(r"^[\s,.;:\-–—]+|[\s,;:\-–—]+$", "", title)
+    title = re.sub(r"\s+([,.!?])", r"\1", title)
+    title = re.sub(r"\s+", " ", title).strip()
+    return title
+
+
+def _extract_time(
+    text: str, spans: list[tuple[int, int]]
+) -> tuple[Optional[time], bool]:
+    """Extract explicit clock time or time-of-day word.
+    Returns (parsed_time, is_exact_clock_time).
+    """
+    match = TIME_SPECIAL_RE.search(text)
+    if match and not _overlaps(spans, *match.span()):
+        _mask_span(spans, *match.span())
+        word = match.group("special").lower()
+        return (time(12, 0) if word == "noon" else time(0, 0)), True
+
+    match = TIME_AMPM_RE.search(text)
+    if match and not _overlaps(spans, *match.span()):
+        hour = int(match.group("hour"))
+        minute = int(match.group("minute") or 0)
+        ampm = match.group("ampm").lower().replace(".", "")
+        if 1 <= hour <= 12:
+            if ampm == "pm" and hour != 12:
+                hour += 12
+            elif ampm == "am" and hour == 12:
+                hour = 0
+            _mask_span(spans, *match.span())
+            return time(hour, minute), True
+
+    match = TIME_24_RE.search(text)
+    if match and not _overlaps(spans, *match.span()):
+        _mask_span(spans, *match.span())
+        return time(int(match.group("hour")), int(match.group("minute"))), True
+
+    match = TIME_BARE_AT_RE.search(text)
+    if match and not _overlaps(spans, *match.span()):
+        hour = int(match.group("hour"))
+        minute = int(match.group("minute") or 0)
+        # Sensible daytime interpretation for bare "at 9" or "at 3:30":
+        # 1..7 -> PM (13:00..19:00), 8..11 -> AM, 12 -> 12:00 PM
+        if 1 <= hour <= 7:
+            hour += 12
+        _mask_span(spans, *match.span())
+        return time(hour, minute), True
+
+    match = TIME_OF_DAY_RE.search(text)
+    if match and not _overlaps(spans, *match.span()):
+        tod = match.group("tod").lower()
+        # Only consume "morning"/"afternoon"/"evening" as a time modifier when paired with
+        # a day/recurrence token OR preceded by "this/tomorrow/in the/every"
+        before = text[:match.start()].rstrip().lower()
+        after = text[match.end():].lstrip().lower()
+        contextual = (
+            before.endswith((
+                "today", "tomorrow", "monday", "tuesday", "wednesday",
+                "thursday", "friday", "saturday", "sunday",
+                "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+                "this",
+            ))
+            or before.endswith(("days", "day", "weeks", "week", "months", "month", "years", "year"))
+            or match.group(0).lower().startswith(("in the ", "at "))
+            or after.startswith(("every ", "tomorrow", "today"))
+        )
+        if contextual:
+            # If preceded by standalone "this" (e.g. "this evening"), consume "this " too
+            this_m = re.search(r"\bthis\s+$", text[:match.start()], re.IGNORECASE)
+            if this_m and not _overlaps(spans, this_m.start(), match.end()):
+                _mask_span(spans, this_m.start(), match.end())
+            else:
+                _mask_span(spans, *match.span())
+            return TIME_OF_DAY_MAP[tod], False
+
+    return None, False
+
+
+def _extract_recurrence(
+    text: str, now: datetime, explicit_time: Optional[time], spans: list[tuple[int, int]]
+) -> Optional[RecurrenceRule]:
+    t = explicit_time or DEFAULT_REMINDER_TIME
+    t_str = f"{t.hour:02d}:{t.minute:02d}"
+
+    # 0. "every morning" / "every evening" -> daily at that time of day
+    m = RECUR_TOD_DAILY_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        tod_t = explicit_time or TIME_OF_DAY_MAP[m.group("tod").lower()]
+        _mask_span(spans, *m.span())
+        return RecurrenceRule(freq="daily", interval=1, time_str=f"{tod_t.hour:02d}:{tod_t.minute:02d}")
+
+    # 1. "every December 3rd" (yearly on specific month/day)
+    m = RECUR_MONTH_DAY_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        month_num = MONTH_MAP[m.group("month").lower().rstrip(".")]
+        day_num = int(m.group("day"))
+        if 1 <= day_num <= 31:
+            _mask_span(spans, *m.span())
+            return RecurrenceRule(freq="yearly", interval=1, month=month_num, day_of_month=day_num, time_str=t_str)
+
+    # 2. "every weekday" / "weekdays"
+    m = RECUR_WEEKDAYS_SET_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        return RecurrenceRule(freq="weekdays", interval=1, time_str=t_str)
+
+    # 3. "every Monday" / "every other Friday"
+    m = RECUR_WEEKDAY_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        wd_prefix = m.group("weekday").lower()[:3]
+        wd = WEEKDAY_PREFIXES.index(wd_prefix)
+        interval = 2 if m.group("other") else 1
+        _mask_span(spans, *m.span())
+        return RecurrenceRule(freq="weekly", interval=interval, weekday=wd, time_str=t_str)
+
+    # 4. "every 15th" / "every 1st of the month"
+    m = RECUR_DOM_ONLY_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        dom = int(m.group("dom"))
+        if 1 <= dom <= 31:
+            _mask_span(spans, *m.span())
+            return RecurrenceRule(freq="monthly", interval=1, day_of_month=dom, time_str=t_str)
+
+    # 5. "every day", "every 2 weeks", "every month on the 1st", "every other day", "every year"
+    m = RECUR_INTERVAL_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        if m.group("other"):
+            interval: Optional[int] = 2
+        elif m.group("num"):
+            interval = parse_number(m.group("num"))
+        else:
+            interval = 1
+        if interval is not None and interval >= 1:
+            unit = m.group("unit").lower()
+            dom_group = m.group("dom")
+            dom = int(dom_group) if dom_group else None
+            _mask_span(spans, *m.span())
+            if unit.startswith("day"):
+                return RecurrenceRule(freq="daily", interval=interval, time_str=t_str)
+            if unit.startswith("week"):
+                return RecurrenceRule(freq="weekly", interval=interval, weekday=None, time_str=t_str)
+            if unit.startswith("month"):
+                return RecurrenceRule(
+                    freq="monthly",
+                    interval=interval,
+                    day_of_month=dom or now.day,
+                    time_str=t_str,
+                )
+            if unit.startswith("year"):
+                return RecurrenceRule(
+                    freq="yearly",
+                    interval=interval,
+                    month=now.month,
+                    day_of_month=now.day,
+                    time_str=t_str,
+                )
+
+    # 6. "daily", "weekly", "monthly", "yearly", "annually"
+    m = RECUR_SHORTHAND_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        kind = m.group("kind").lower()
+        _mask_span(spans, *m.span())
+        if kind == "daily":
+            return RecurrenceRule(freq="daily", interval=1, time_str=t_str)
+        if kind == "weekly":
+            return RecurrenceRule(freq="weekly", interval=1, weekday=None, time_str=t_str)
+        if kind == "monthly":
+            return RecurrenceRule(freq="monthly", interval=1, day_of_month=now.day, time_str=t_str)
+        return RecurrenceRule(freq="yearly", interval=1, month=now.month, day_of_month=now.day, time_str=t_str)
+
+    return None
+
+
+def _future_weekday(now: datetime, weekday: int, modifier: Optional[str], target_time: time) -> date:
+    delta = (weekday - now.weekday()) % 7
+    mod = (modifier or "").lower()
+    if mod == "next":
+        # In natural English:
+        # If today is Friday and someone says "next Friday", that's 7 days away.
+        # If today is Sunday (Dec 27) and someone says "next Friday", the upcoming Friday (Jan 1) is 5 days away.
+        if delta == 0:
+            delta = 7
+    elif mod == "this":
+        if delta == 0 and now.time() >= target_time:
+            delta = 7
+    else:
+        if delta == 0 and now.time() >= target_time:
+            delta = 7
+    return now.date() + timedelta(days=delta)
+
+
+def _extract_date(
+    text: str,
+    now: datetime,
+    explicit_time: Optional[time],
+    spans: list[tuple[int, int]],
+) -> tuple[Optional[datetime], Optional[date]]:
+    """Return (full_due_datetime, date_only) if a date expression is found."""
+    eff_time = explicit_time or DEFAULT_REMINDER_TIME
+
+    # 1. Half an hour
+    m = RELATIVE_HALF_HOUR_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        due = now + timedelta(minutes=30)
+        return due, due.date()
+
+    # 2. Relative offsets: "in 10 minutes", "in 2 hours", "in 3 days", "after two weeks", "in 6 months"
+    m = RELATIVE_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        amount = parse_number(m.group("num"))
+        if amount is not None and amount > 0:
+            unit = m.group("unit").lower()
+            _mask_span(spans, *m.span())
+            if unit.startswith("second"):
+                due = now + timedelta(seconds=amount)
+                return due, due.date()
+            if unit.startswith(("minute", "min")):
+                due = now + timedelta(minutes=amount)
+                return due, due.date()
+            if unit.startswith(("hour", "hr")):
+                due = now + timedelta(hours=amount)
+                return due, due.date()
+            if unit.startswith("day"):
+                d = now.date() + timedelta(days=amount)
+            elif unit.startswith("week"):
+                d = now.date() + timedelta(weeks=amount)
+            elif unit.startswith("month"):
+                d = add_months(now.date(), amount)
+            else:
+                d = add_months(now.date(), amount * 12)
+            return datetime.combine(d, eff_time), d
+
+    # 3. Simple day words: "day after tomorrow", "tomorrow", "tonight", "today"
+    m = re.search(r"\b(?:the\s+)?day\s+after\s+tomorrow\b", text, re.IGNORECASE)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        d = now.date() + timedelta(days=2)
+        return datetime.combine(d, eff_time), d
+
+    m = re.search(r"\btomorrow\b", text, re.IGNORECASE)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        d = now.date() + timedelta(days=1)
+        return datetime.combine(d, eff_time), d
+
+    m = re.search(r"\btonight\b", text, re.IGNORECASE)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        t = explicit_time or TIME_OF_DAY_MAP["night"]
+        d = now.date()
+        candidate = datetime.combine(d, t)
+        if candidate <= now and explicit_time is None:
+            candidate = now + timedelta(hours=1)
+        return candidate, candidate.date()
+
+    m = re.search(r"\btoday\b", text, re.IGNORECASE)
+    if m and not _overlaps(spans, *m.span()):
+        _mask_span(spans, *m.span())
+        d = now.date()
+        if explicit_time is not None:
+            return datetime.combine(d, explicit_time), d
+        # Like Alfred Reminders: if 9am today already passed, schedule 1 hour from now (still today if possible)
+        default_today = datetime.combine(d, DEFAULT_REMINDER_TIME)
+        if default_today > now:
+            return default_today, d
+        return (now + timedelta(hours=1)).replace(second=0, microsecond=0), d
+
+    # 4. ISO date: 2027-01-12
+    m = ISO_DATE_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        d_opt = safe_date(int(m.group("year")), int(m.group("month")), int(m.group("day")))
+        if d_opt:
+            _mask_span(spans, *m.span())
+            return datetime.combine(d_opt, eff_time), d_opt
+
+    # 5. Slash date: 12/03/2027 or 12/03 (MM/DD/YYYY or MM/DD)
+    m = SLASH_DATE_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        month_num = int(m.group("month"))
+        day_num = int(m.group("day"))
+        year_raw = m.group("year")
+        if year_raw:
+            year_num = int(year_raw)
+            if year_num < 100:
+                year_num += 2000
+            d_opt = safe_date(year_num, month_num, day_num)
+        else:
+            d_opt = safe_date(now.year, month_num, day_num)
+            if d_opt and datetime.combine(d_opt, eff_time) <= now:
+                d_opt = safe_date(now.year + 1, month_num, day_num)
+        if d_opt:
+            _mask_span(spans, *m.span())
+            return datetime.combine(d_opt, eff_time), d_opt
+
+    # 6. Named calendar dates: "December 3rd", "December 3rd, 2027", "3rd of December"
+    for pattern in (MONTH_DAY_RE, DAY_MONTH_RE):
+        m = pattern.search(text)
+        if m and not _overlaps(spans, *m.span()):
+            month_key = m.group("month").lower().rstrip(".")
+            month_num = MONTH_MAP.get(month_key)
+            day_num = int(m.group("day"))
+            year_raw = m.group("year")
+            if month_num:
+                next_yr_m = re.search(r"\bnext\s+year\b", text, re.IGNORECASE)
+                if year_raw:
+                    d_opt = safe_date(int(year_raw), month_num, day_num)
+                elif next_yr_m and not _overlaps(spans, *next_yr_m.span()):
+                    d_opt = safe_date(now.year + 1, month_num, day_num)
+                    if d_opt:
+                        _mask_span(spans, *next_yr_m.span())
+                else:
+                    d_opt = safe_date(now.year, month_num, day_num)
+                    if d_opt and datetime.combine(d_opt, eff_time) <= now:
+                        d_opt = safe_date(now.year + 1, month_num, day_num)
+                if d_opt:
+                    _mask_span(spans, *m.span())
+                    return datetime.combine(d_opt, eff_time), d_opt
+
+    # 7. Next week / month / year
+    m = re.search(r"\bnext\s+(?P<period>week|month|year)\b", text, re.IGNORECASE)
+    if m and not _overlaps(spans, *m.span()):
+        period = m.group("period").lower()
+        _mask_span(spans, *m.span())
+        if period == "week":
+            d = now.date() - timedelta(days=now.weekday()) + timedelta(days=7)
+        elif period == "month":
+            d = date(now.year + (1 if now.month == 12 else 0), (now.month % 12) + 1, 1)
+        else:
+            d = date(now.year + 1, 1, 1)
+        return datetime.combine(d, eff_time), d
+
+    # 8. Weekdays: "Friday", "this Tuesday", "next Monday"
+    m = WEEKDAY_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        # Guard against "Sun" inside capitalized expressions if unlikely, though \b handles words;
+        # avoid matching abbreviated "Sun" or "Sat" unless capitalized or full weekday or has next/this/on
+        raw_wd = m.group("weekday")
+        mod = m.group("mod")
+        has_on = m.group(0).lower().startswith("on ")
+        is_short_ambiguous = raw_wd.lower() in ("sat", "sun", "wed", "mar", "may") and not (
+            mod or has_on or raw_wd[0].isupper()
+        )
+        if not is_short_ambiguous:
+            wd = WEEKDAY_PREFIXES.index(raw_wd.lower()[:3])
+            _mask_span(spans, *m.span())
+            d = _future_weekday(now, wd, mod, eff_time)
+            return datetime.combine(d, eff_time), d
+
+    return None, None
+
+
+# Guarded dateparser fallback: only accept phrases that visibly look like temporal expressions,
+# so normal English thoughts/quotes ("May we be happy", "Read 1984", "March forward") are never
+# silently turned into unintended dates.
+_SAFE_DATEPARSER_HINT_RE = re.compile(
+    r"\b(?:in\s+\d+|after\s+\d+|tomorrow|yesterday|next\s+|last\s+|"
+    r"jan(?:uary)?\s+\d|feb(?:ruary)?\s+\d|mar(?:ch)?\s+\d|apr(?:il)?\s+\d|"
+    r"may\s+\d|jun(?:e)?\s+\d|jul(?:y)?\s+\d|aug(?:ust)?\s+\d|"
+    r"sep(?:t(?:ember)?)?\s+\d|oct(?:ober)?\s+\d|nov(?:ember)?\s+\d|dec(?:ember)?\s+\d|"
+    r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4})\b",
+    re.IGNORECASE,
+)
+
+
+def parse_entry(text: str, now: Optional[datetime] = None) -> ParsedEntry:
+    """Parse natural-language reminder entry locally into (title, optional due_at, optional recurrence).
+
+    Entries without any date or recurrence expression are valid and saved without a due date.
+    """
+    now = (now or datetime.now()).replace(microsecond=0)
+    original = text.strip()
+    if not original:
+        raise ValueError("Type something to remember first.")
+
+    spans: list[tuple[int, int]] = []
+    explicit_time, _ = _extract_time(original, spans)
+    recurrence = _extract_recurrence(original, now, explicit_time, spans)
+    due_dt, explicit_date = _extract_date(original, now, explicit_time, spans)
+
+    if recurrence is not None:
+        # Lock in an anchor weekday for "every week" / "weekly" so rescheduling one occurrence
+        # does not permanently drift the weekly cadence.
+        if recurrence.freq == "weekly" and recurrence.weekday is None:
+            anchor_wd = explicit_date.weekday() if explicit_date is not None else now.weekday()
+            recurrence = RecurrenceRule(
+                freq="weekly",
+                interval=recurrence.interval,
+                weekday=anchor_wd,
+                time_str=recurrence.time_str,
+            )
+        # If an explicit starting date was also provided (e.g. "starting December 3rd every month"),
+        # respect its day_of_month / month where sensible.
+        if explicit_date is not None:
+            if recurrence.freq == "monthly" and recurrence.day_of_month == now.day:
+                recurrence = RecurrenceRule(
+                    freq="monthly",
+                    interval=recurrence.interval,
+                    day_of_month=explicit_date.day,
+                    time_str=recurrence.time_str,
+                )
+            elif recurrence.freq == "yearly":
+                recurrence = RecurrenceRule(
+                    freq="yearly",
+                    interval=recurrence.interval,
+                    month=explicit_date.month,
+                    day_of_month=explicit_date.day,
+                    time_str=recurrence.time_str,
+                )
+        first_due = recurrence.first_occurrence(now, explicit_date=explicit_date)
+        title = _strip_spans_and_clean(original, spans) or original
+        return ParsedEntry(title=title, due_at=first_due, recurrence=recurrence)
+
+    if due_dt is not None:
+        title = _strip_spans_and_clean(original, spans) or original
+        return ParsedEntry(title=title, due_at=due_dt, recurrence=None)
+
+    # Time-only entry, e.g., "Call John at 4pm" or "Take walk this evening"
+    if explicit_time is not None:
+        candidate = datetime.combine(now.date(), explicit_time)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        title = _strip_spans_and_clean(original, spans) or original
+        return ParsedEntry(title=title, due_at=candidate, recurrence=None)
+
+    # Guarded dateparser fallback for uncommon explicit date expressions
+    if search_dates is not None and _SAFE_DATEPARSER_HINT_RE.search(original):
+        try:
+            results = search_dates(
+                original,
+                languages=["en"],
+                settings={
+                    "RELATIVE_BASE": now,
+                    "PREFER_DATES_FROM": "future",
+                    "PREFER_DAY_OF_MONTH": "current",
+                    "RETURN_AS_TIMEZONE_AWARE": False,
+                },
+            )
+        except Exception as exc:  # pragma: no cover
+            log_error(f"dateparser fallback error: {exc}")
+            results = None
+        if results:
+            for phrase, parsed in results:
+                if not _SAFE_DATEPARSER_HINT_RE.search(phrase):
+                    continue
+                if parsed.tzinfo is not None:
+                    parsed = parsed.astimezone().replace(tzinfo=None)
+                if parsed.hour or parsed.minute or parsed.second:
+                    due_fallback = parsed.replace(microsecond=0)
+                else:
+                    due_fallback = datetime.combine(parsed.date(), DEFAULT_REMINDER_TIME)
+                idx = original.lower().find(phrase.lower())
+                fallback_spans = list(spans)
+                if idx >= 0:
+                    _mask_span(fallback_spans, idx, idx + len(phrase))
+                title = _strip_spans_and_clean(original, fallback_spans) or original
+                return ParsedEntry(title=title, due_at=due_fallback, recurrence=None)
+
+    # No date or recurrence found -> save cleanly as an undated entry (preserve full original text)
+    return ParsedEntry(title=re.sub(r"\s+", " ", original).strip(), due_at=None, recurrence=None)
+
+
+def parse_reminder(text: str, now: Optional[datetime] = None) -> tuple[str, Optional[datetime]]:
+    """Backwards-compatible helper returning (title, optional due_at)."""
+    parsed = parse_entry(text, now=now)
+    return parsed.title, parsed.due_at
+
+
+def parse_date_input(raw: str, now: Optional[datetime] = None, fallback_time: Optional[time] = None) -> datetime:
+    """Parse a date/time entered in a Choose Date / Reschedule dialog.
+
+    Supports natural language ('tomorrow at 3pm', 'next Tuesday', 'in 3 days', '2027-01-15 14:30', '12/03/2027').
+    Raises ValueError if no date or time can be understood.
+    """
+    now = (now or datetime.now()).replace(microsecond=0)
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError("Enter a date or time (for example: 'tomorrow at 2pm', 'next Monday', or '2027-01-15 09:00').")
+
+    # Direct YYYY-MM-DD HH:MM format
+    iso_dt = re.match(
+        r"^(?P<y>\d{4})-(?P<m>0?[1-9]|1[0-2])-(?P<d>0?[1-9]|[12]\d|3[01])"
+        r"(?:[T\s]+(?P<h>[01]?\d|2[0-3]):(?P<min>[0-5]\d))?$",
+        cleaned,
+    )
+    if iso_dt:
+        d_opt = safe_date(int(iso_dt.group("y")), int(iso_dt.group("m")), int(iso_dt.group("d")))
+        if not d_opt:
+            raise ValueError("That calendar date does not exist.")
+        if iso_dt.group("h") is not None:
+            t = time(int(iso_dt.group("h")), int(iso_dt.group("min")))
+        else:
+            t = fallback_time or DEFAULT_REMINDER_TIME
+        return datetime.combine(d_opt, t)
+
+    # Prefix dummy title so parse_entry extracts any date/time cleanly
+    probe = f"Item {cleaned}"
+    parsed = parse_entry(probe, now=now)
+    if parsed.due_at is not None:
+        # If user typed a date without an explicit time and we have a fallback_time, preserve fallback_time
+        # unless the input actually contained a time or relative minutes/hours.
+        temp_spans: list[tuple[int, int]] = []
+        ext_time, _ = _extract_time(cleaned, temp_spans)
+        is_subday_rel = bool(
+            RELATIVE_HALF_HOUR_RE.search(cleaned)
+            or (
+                RELATIVE_RE.search(cleaned)
+                and RELATIVE_RE.search(cleaned).group("unit").lower().startswith(("sec", "min", "hour", "hr"))  # type: ignore[union-attr]
+            )
+            or re.search(r"\btonight\b", cleaned, re.IGNORECASE)
+        )
+        if ext_time is None and not is_subday_rel and fallback_time is not None:
+            return datetime.combine(parsed.due_at.date(), fallback_time)
+        return parsed.due_at
+
+    raise ValueError("Couldn't understand that date. Try 'tomorrow at 2pm', 'next Friday', or '2027-01-15 9:00am'.")
+
+
+# --- SQLite Persistence & Migration ---
+
+class ReminderStore:
+    """Thread-safe local SQLite storage for QuickRemind entries."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self._listeners: list[Callable[[], None]] = []
+        self.conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10.0)
+        self.conn.row_factory = sqlite3.Row
+        with self.lock:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            self.conn.execute("PRAGMA busy_timeout=5000")
+            self._init_or_migrate()
+
+    def add_listener(self, callback: Callable[[], None]) -> None:
+        self._listeners.append(callback)
+
+    def _notify(self) -> None:
+        for callback in list(self._listeners):
+            try:
+                callback()
+            except Exception:
+                pass
+
+    def _init_or_migrate(self) -> None:
+        tables = {
+            row["name"]
+            for row in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if "reminders" not in tables:
+            self._create_v2_schema()
+            self.conn.commit()
+            return
+
+        info = self.conn.execute("PRAGMA table_info(reminders)").fetchall()
+        col_map = {row["name"]: row for row in info}
+        due_notnull = bool(col_map.get("due_at") and col_map["due_at"]["notnull"])
+        missing_recurrence = "recurrence" not in col_map
+        missing_ack = "acknowledged_due_at" not in col_map
+
+        if due_notnull or missing_recurrence:
+            # Make a safe backup copy before migrating schema
+            self._backup_database_file()
+            self._migrate_to_v2(col_map)
+        elif missing_ack:
+            self.conn.execute("ALTER TABLE reminders ADD COLUMN acknowledged_due_at TEXT")
+            self.conn.commit()
+
+        self._ensure_indexes()
+        self.conn.commit()
+
+    def _backup_database_file(self) -> Optional[Path]:
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            return None
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup_path = self.path.with_name(f"{self.path.stem}.backup-{stamp}{self.path.suffix}")
+        self.conn.commit()
+        try:
+            backup_conn = sqlite3.connect(str(backup_path))
+            with backup_conn:
+                self.conn.backup(backup_conn)
+            backup_conn.close()
+            return backup_path
+        except Exception:
+            try:
+                shutil.copy2(self.path, backup_path)
+                return backup_path
+            except Exception as exc:
+                log_error(f"Database backup warning: {exc}")
+                return None
+
+    def _create_v2_schema(self) -> None:
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                due_at TEXT,
+                recurrence TEXT,
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                last_alerted_at TEXT,
+                acknowledged_due_at TEXT,
+                completed_at TEXT
+            )
+            """
+        )
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reminders_status_due ON reminders(status, due_at)"
+        )
+
+    def _migrate_to_v2(self, existing_cols: dict[str, sqlite3.Row]) -> None:
+        has_recurrence = "recurrence" in existing_cols
+        has_ack = "acknowledged_due_at" in existing_cols
+        has_last_alerted = "last_alerted_at" in existing_cols
+        has_completed = "completed_at" in existing_cols
+
+        recur_expr = "recurrence" if has_recurrence else "NULL"
+        ack_expr = "acknowledged_due_at" if has_ack else "NULL"
+        alert_expr = "last_alerted_at" if has_last_alerted else "NULL"
+        comp_expr = "completed_at" if has_completed else "NULL"
+
+        # Map legacy 'dismissed' status to 'completed' so no legacy record gets lost or stuck
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                """
+                CREATE TABLE reminders_v2 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    due_at TEXT,
+                    recurrence TEXT,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    last_alerted_at TEXT,
+                    acknowledged_due_at TEXT,
+                    completed_at TEXT
+                )
+                """
+            )
+            self.conn.execute(
+                f"""
+                INSERT INTO reminders_v2 (
+                    id, title, due_at, recurrence, created_at, status,
+                    last_alerted_at, acknowledged_due_at, completed_at
+                )
+                SELECT
+                    id,
+                    title,
+                    due_at,
+                    {recur_expr},
+                    created_at,
+                    CASE WHEN status = 'dismissed' THEN 'completed' ELSE status END,
+                    {alert_expr},
+                    {ack_expr},
+                    {comp_expr}
+                FROM reminders
+                """
+            )
+            self.conn.execute("DROP TABLE reminders")
+            self.conn.execute("ALTER TABLE reminders_v2 RENAME TO reminders")
+            self._ensure_indexes()
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def close(self) -> None:
+        with self.lock:
+            self.conn.close()
+
+    # --- CRUD & Lifecycle Operations ---
+
+    def add(
+        self,
+        title: str,
+        due: Optional[datetime] = None,
+        recurrence: Optional[RecurrenceRule] = None,
+        now: Optional[datetime] = None,
+    ) -> int:
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Reminder text cannot be empty.")
+        created = (now or datetime.now()).isoformat(timespec="seconds")
+        due_str = due.isoformat(timespec="seconds") if due is not None else None
+        recur_str = recurrence.to_json() if recurrence is not None else None
+        with self.lock:
+            cur = self.conn.execute(
+                """
+                INSERT INTO reminders (title, due_at, recurrence, created_at, status)
+                VALUES (?, ?, ?, ?, 'pending')
+                """,
+                (clean_title, due_str, recur_str, created),
+            )
+            self.conn.commit()
+            rid = int(cur.lastrowid)
+        self._notify()
+        return rid
+
+    def add_parsed(self, entry: ParsedEntry, now: Optional[datetime] = None) -> int:
+        return self.add(entry.title, entry.due_at, entry.recurrence, now=now)
+
+    def get(self, reminder_id: int) -> Optional[sqlite3.Row]:
+        with self.lock:
+            return self.conn.execute(
+                "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
+            ).fetchone()
+
+    def update_entry(
+        self,
+        reminder_id: int,
+        title: str,
+        due: Optional[datetime],
+        recurrence: Optional[RecurrenceRule],
+    ) -> None:
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Reminder text cannot be empty.")
+        due_str = due.isoformat(timespec="seconds") if due is not None else None
+        recur_str = recurrence.to_json() if recurrence is not None else None
+        with self.lock:
+            self.conn.execute(
+                """
+                UPDATE reminders
+                SET title = ?,
+                    due_at = ?,
+                    recurrence = ?,
+                    last_alerted_at = NULL,
+                    acknowledged_due_at = NULL
+                WHERE id = ?
+                """,
+                (clean_title, due_str, recur_str, reminder_id),
+            )
+            self.conn.commit()
+        self._notify()
+
+    def delete(self, reminder_id: int) -> None:
+        with self.lock:
+            self.conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+            self.conn.commit()
+        self._notify()
+
+    def complete(self, reminder_id: int, now: Optional[datetime] = None) -> Optional[datetime]:
+        """Complete an entry.
+
+        - Non-recurring entry: marks status='completed'. Returns None.
+        - Recurring entry: schedules and saves the next occurrence while keeping status='pending'.
+          Returns the newly scheduled next due datetime.
+        """
+        now_dt = (now or datetime.now()).replace(microsecond=0)
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
+            ).fetchone()
+            if row is None:
+                return None
+
+            rule = RecurrenceRule.from_json(row["recurrence"])
+            if rule is not None:
+                current_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
+                next_due = rule.next_occurrence(current_due, now_dt)
+                self.conn.execute(
+                    """
+                    UPDATE reminders
+                    SET due_at = ?,
+                        status = 'pending',
+                        last_alerted_at = NULL,
+                        acknowledged_due_at = NULL,
+                        completed_at = NULL
+                    WHERE id = ?
+                    """,
+                    (next_due.isoformat(timespec="seconds"), reminder_id),
+                )
+                self.conn.commit()
+                self._notify()
+                return next_due
+
+            self.conn.execute(
+                """
+                UPDATE reminders
+                SET status = 'completed',
+                    completed_at = ?
+                WHERE id = ?
+                """,
+                (now_dt.isoformat(timespec="seconds"), reminder_id),
+            )
+            self.conn.commit()
+        self._notify()
+        return None
+
+    def uncomplete(self, reminder_id: int) -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                UPDATE reminders
+                SET status = 'pending',
+                    completed_at = NULL,
+                    last_alerted_at = NULL,
+                    acknowledged_due_at = NULL
+                WHERE id = ?
+                """,
+                (reminder_id,),
+            )
+            self.conn.commit()
+        self._notify()
+
+    def reschedule(self, reminder_id: int, new_due: datetime) -> datetime:
+        """Change the due date of the current occurrence without completing it or losing recurrence."""
+        new_due_clean = new_due.replace(microsecond=0)
+        with self.lock:
+            self.conn.execute(
+                """
+                UPDATE reminders
+                SET due_at = ?,
+                    status = 'pending',
+                    last_alerted_at = NULL,
+                    acknowledged_due_at = NULL
+                WHERE id = ?
+                """,
+                (new_due_clean.isoformat(timespec="seconds"), reminder_id),
+            )
+            self.conn.commit()
+        self._notify()
+        return new_due_clean
+
+    def reschedule_preset(
+        self, reminder_id: int, preset: str, now: Optional[datetime] = None
+    ) -> Optional[datetime]:
+        """Apply 'snooze_10m', 'tomorrow', or 'next_week' while preserving recurrence."""
+        now_dt = (now or datetime.now()).replace(microsecond=0)
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT * FROM reminders WHERE id = ?", (reminder_id,)
+            ).fetchone()
+            if row is None:
+                return None
+
+            current_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
+            rule = RecurrenceRule.from_json(row["recurrence"])
+
+            # Preserve the reminder's scheduled time of day for Tomorrow / Next Week when reasonable
+            if rule is not None:
+                preferred_time = rule.anchor_time
+            elif current_due is not None:
+                preferred_time = current_due.time()
+            else:
+                preferred_time = DEFAULT_REMINDER_TIME
+
+            if preset in ("snooze", "snooze_10m"):
+                target = now_dt + timedelta(minutes=10)
+            elif preset == "tomorrow":
+                target = datetime.combine(now_dt.date() + timedelta(days=1), preferred_time)
+            elif preset == "next_week":
+                base_day = max(now_dt.date(), current_due.date()) if current_due else now_dt.date()
+                target = datetime.combine(base_day + timedelta(days=7), preferred_time)
+            else:
+                raise ValueError(f"Unknown reschedule preset: {preset}")
+
+        return self.reschedule(reminder_id, target)
+
+    def acknowledge_popup_closed(self, reminder_ids: list[int]) -> None:
+        """Record that the user closed the popup for these due occurrences so we do not bombard them
+        in a tight polling loop, while keeping them pending and overdue in the list (and catching up on
+        next startup or resume from sleep).
+        """
+        if not reminder_ids:
+            return
+        with self.lock:
+            placeholders = ",".join("?" for _ in reminder_ids)
+            self.conn.execute(
+                f"""
+                UPDATE reminders
+                SET acknowledged_due_at = due_at
+                WHERE id IN ({placeholders}) AND status = 'pending' AND due_at IS NOT NULL
+                """,
+                tuple(reminder_ids),
+            )
+            self.conn.commit()
+
+    def due_for_alert(self, now: Optional[datetime] = None, catch_up: bool = False) -> list[sqlite3.Row]:
+        """Return overdue/due reminders that should be surfaced in the notification popup.
+
+        - Normal poll (`catch_up=False`): surfaces newly due reminders that haven't been alerted
+          or acknowledged for their current `due_at`.
+        - Startup / Windows sleep-resume (`catch_up=True`): surfaces ALL pending overdue reminders
+          (`due_at <= now`), guaranteeing missed reminders during sleep, crash, or restart are shown.
+        """
+        now_dt = (now or datetime.now()).replace(microsecond=0)
+        stamp = now_dt.isoformat(timespec="seconds")
+        with self.lock:
+            if catch_up:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM reminders
+                    WHERE status = 'pending'
+                      AND due_at IS NOT NULL
+                      AND due_at <= ?
+                    ORDER BY due_at ASC, id ASC
+                    """,
+                    (stamp,),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM reminders
+                    WHERE status = 'pending'
+                      AND due_at IS NOT NULL
+                      AND due_at <= ?
+                      AND (last_alerted_at IS NULL OR last_alerted_at < due_at)
+                      AND (acknowledged_due_at IS NULL OR acknowledged_due_at != due_at)
+                    ORDER BY due_at ASC, id ASC
+                    """,
+                    (stamp,),
+                ).fetchall()
+
+            if rows:
+                ids = [int(r["id"]) for r in rows]
+                placeholders = ",".join("?" for _ in ids)
+                self.conn.execute(
+                    f"""
+                    UPDATE reminders
+                    SET last_alerted_at = ?,
+                        acknowledged_due_at = NULL
+                    WHERE id IN ({placeholders})
+                    """,
+                    (stamp, *ids),
+                )
+                self.conn.commit()
+            return rows
+
+    def due_pending(self, now: Optional[datetime] = None) -> list[sqlite3.Row]:
+        """All currently due/overdue pending reminders."""
+        stamp = (now or datetime.now()).replace(microsecond=0).isoformat(timespec="seconds")
+        with self.lock:
+            return self.conn.execute(
+                """
+                SELECT * FROM reminders
+                WHERE status = 'pending' AND due_at IS NOT NULL AND due_at <= ?
+                ORDER BY due_at ASC, id ASC
+                """,
+                (stamp,),
+            ).fetchall()
+
+    def all_pending(self) -> list[sqlite3.Row]:
+        """Single unified list of pending entries: dated entries ordered by due_at, followed by undated entries."""
+        with self.lock:
+            return self.conn.execute(
+                """
+                SELECT * FROM reminders
+                WHERE status = 'pending'
+                ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END ASC,
+                         due_at ASC,
+                         id ASC
+                """
+            ).fetchall()
+
+    def recent_completed(self, limit: int = 30) -> list[sqlite3.Row]:
+        with self.lock:
+            return self.conn.execute(
+                """
+                SELECT * FROM reminders
+                WHERE status = 'completed'
+                ORDER BY completed_at DESC, id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+    def act(self, reminder_id: int, action: str, now: Optional[datetime] = None) -> None:
+        """Legacy helper supporting 'done', 'snooze', 'tomorrow', 'next_week'."""
+        if action == "done":
+            self.complete(reminder_id, now=now)
+        elif action in ("snooze", "snooze_10m", "tomorrow", "next_week"):
+            self.reschedule_preset(reminder_id, action, now=now)
+        else:
+            raise ValueError(f"Unsupported action: {action}")
