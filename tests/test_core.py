@@ -537,6 +537,56 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
                 store.close()
 
 
+class LocalTimeAndDstTests(unittest.TestCase):
+    """Pins the naive local wall-clock storage contract documented in README/AGENTS."""
+
+    def test_due_times_are_stored_as_naive_local_wall_clock_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "local.sqlite3", auto_backup=False)
+            try:
+                # Day of the US spring-forward transition (2026-03-08).
+                parsed = core.parse_entry(
+                    "Pay rent tomorrow at 9am", now=datetime(2026, 3, 7, 16, 0, 0)
+                )
+                rid = store.add_parsed(parsed, now=datetime(2026, 3, 7, 16, 0, 0))
+                row = store.get(rid)
+                assert row is not None
+                self.assertEqual(row["due_at"], "2026-03-08T09:00:00")
+                self.assertIsNone(datetime.fromisoformat(row["due_at"]).tzinfo)
+                self.assertIsNotNone(parsed.due_at)
+                assert parsed.due_at is not None
+                self.assertIsNone(parsed.due_at.tzinfo)
+                self.assertEqual(row["created_at"], "2026-03-07T16:00:00")
+            finally:
+                store.close()
+
+    def test_date_only_reminders_keep_local_nine_am_across_dst_changes(self) -> None:
+        # Spring-forward weekend (2026-03-08) and fall-back weekend (2026-11-01) in US zones.
+        spring = core.parse_entry("Pay rent tomorrow", datetime(2026, 3, 7, 16, 0, 0))
+        self.assertEqual(spring.due_at, datetime(2026, 3, 8, 9, 0, 0))
+        assert spring.due_at is not None
+        self.assertIsNone(spring.due_at.tzinfo)
+
+        fall = core.parse_entry("Pay rent tomorrow", datetime(2026, 10, 31, 16, 0, 0))
+        self.assertEqual(fall.due_at, datetime(2026, 11, 1, 9, 0, 0))
+        assert fall.due_at is not None
+        self.assertIsNone(fall.due_at.tzinfo)
+
+    def test_recurring_reminder_preserves_wall_clock_time_across_dst(self) -> None:
+        rule = core.RecurrenceRule(freq="daily", time_str="09:00")
+        spring_next = rule.next_occurrence(
+            datetime(2026, 3, 7, 9, 0, 0), datetime(2026, 3, 7, 9, 5, 0)
+        )
+        self.assertEqual(spring_next, datetime(2026, 3, 8, 9, 0, 0))
+        self.assertIsNone(spring_next.tzinfo)
+
+        fall_next = rule.next_occurrence(
+            datetime(2026, 10, 31, 9, 0, 0), datetime(2026, 10, 31, 9, 5, 0)
+        )
+        self.assertEqual(fall_next, datetime(2026, 11, 1, 9, 0, 0))
+        self.assertIsNone(fall_next.tzinfo)
+
+
 class QtUiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
