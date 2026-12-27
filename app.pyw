@@ -1172,10 +1172,16 @@ class ChooseDateDialog(QDialog):
         self.entry.setText(expr)
         self.entry.setFocus()
 
-    def _update_preview(self) -> None:
+    def _resolve_selection(self) -> datetime:
         raw = self.entry.text().strip()
+        dt = parse_date_input(raw, fallback_time=self.fallback_time)
+        if dt <= datetime.now():
+            raise ValueError("That time has already passed.")
+        return dt
+
+    def _update_preview(self) -> None:
         try:
-            dt = parse_date_input(raw, fallback_time=self.fallback_time)
+            dt = self._resolve_selection()
             self.preview_label.setText(
                 f"New time: {format_due_detail(dt)}   ({dt.strftime('%Y-%m-%d %H:%M')})"
             )
@@ -1189,9 +1195,8 @@ class ChooseDateDialog(QDialog):
         self.preview_label.style().polish(self.preview_label)
 
     def _confirm(self) -> None:
-        raw = self.entry.text().strip()
         try:
-            dt = parse_date_input(raw, fallback_time=self.fallback_time)
+            dt = self._resolve_selection()
         except ValueError:
             self.entry.setFocus()
             return

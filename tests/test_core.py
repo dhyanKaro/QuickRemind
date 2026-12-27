@@ -617,6 +617,37 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_choose_date_dialog_rejects_past_times(self) -> None:
+        selected: list[datetime] = []
+        row = {
+            "title": "Past date validation",
+            "due_at": (datetime.now() + timedelta(days=1)).isoformat(),
+        }
+        dialog = app.ChooseDateDialog(None, row, selected.append)
+        try:
+            dialog.entry.setText("2020-01-01 09:00")
+            self.qapp.processEvents()
+            self.assertIn("That time has already passed", dialog.preview_label.text())
+            self.assertEqual(dialog.preview_label.objectName(), "previewError")
+            self.assertFalse(dialog.ok_btn.isEnabled())
+            dialog._confirm()
+            self.qapp.processEvents()
+            self.assertEqual(selected, [])
+            self.assertNotEqual(dialog.result(), app.QDialog.DialogCode.Accepted)
+
+            future = (datetime.now() + timedelta(days=2)).replace(second=0, microsecond=0)
+            dialog.entry.setText(future.strftime("%Y-%m-%d %H:%M"))
+            self.qapp.processEvents()
+            self.assertEqual(dialog.preview_label.objectName(), "previewOk")
+            self.assertTrue(dialog.ok_btn.isEnabled())
+            dialog._confirm()
+            self.qapp.processEvents()
+            self.assertEqual(selected, [future])
+            self.assertEqual(dialog.result(), app.QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+            self.qapp.processEvents()
+
     def test_dismissed_overdue_reminder_stays_dismissed_when_another_fires(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             store = core.ReminderStore(Path(temp) / "dismissed.sqlite3")

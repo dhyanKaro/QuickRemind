@@ -22,7 +22,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - **Tomorrow**
   - **Next Week**
   - **Snooze 10 Minutes**
-  - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets)
+  - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets; past times are rejected with a “That time has already passed.” hint)
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Recurring reminders that stay intact**: Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
