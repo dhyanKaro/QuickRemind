@@ -24,6 +24,7 @@ with no due date. QuickRemind never fetches quotes or uses AI; it stores exactly
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
 QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choose Date actions.
 Choose Date rejects times that have already passed instead of rescheduling into the past.
+Editing an entry's schedule also rejects past times; changing only the text of an overdue entry still saves.
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon (or press Ctrl + L in Quick Capture) to open your list.

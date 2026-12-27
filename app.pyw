@@ -1293,10 +1293,14 @@ class EditEntryDialog(QDialog):
 
         parsed = parse_entry(f"Entry {raw}", now=datetime.now())
         if parsed.recurrence is not None:
+            if parsed.due_at is not None and parsed.due_at <= datetime.now():
+                raise ValueError("That time has already passed.")
             return parsed.due_at, parsed.recurrence
 
         fallback_t = self.orig_due.time() if self.orig_due else DEFAULT_REMINDER_TIME
         new_due = parse_date_input(raw, fallback_time=fallback_t)
+        if new_due <= datetime.now():
+            raise ValueError("That time has already passed.")
         return new_due, self.orig_rule
 
     def _update_preview(self) -> None:
