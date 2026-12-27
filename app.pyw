@@ -1806,14 +1806,19 @@ class QuickRemindApp(QObject):
     # --- 2. Due Reminder Notification Popup & Rescheduling ---
 
     def present_due_reminders(self, new_rows: list) -> None:
-        for r in new_rows:
-            self.displayed_due_ids.add(int(r["id"]))
-
-        all_overdue = self.store.due_pending(datetime.now())
-        overdue_by_id = {int(r["id"]): r for r in all_overdue}
-        self.displayed_due_ids = {rid for rid in self.displayed_due_ids if rid in overdue_by_id}
-        for rid in overdue_by_id:
-            self.displayed_due_ids.add(rid)
+        new_by_id = {int(r["id"]): r for r in new_rows}
+        # Only merge newly due rows with the IDs already open in the popup. Do not pull in
+        # other overdue reminders the user already dismissed; catch_up=True already includes
+        # every overdue row in new_rows.
+        wanted_ids = set(self.displayed_due_ids) | set(new_by_id)
+        overdue_by_id = {
+            int(r["id"]): r
+            for r in self.store.due_pending(datetime.now())
+            if int(r["id"]) in wanted_ids
+        }
+        for rid, row in new_by_id.items():
+            overdue_by_id.setdefault(rid, row)
+        self.displayed_due_ids = set(overdue_by_id)
 
         ordered_rows = [
             overdue_by_id[rid]

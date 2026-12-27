@@ -562,6 +562,41 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_dismissed_overdue_reminder_stays_dismissed_when_another_fires(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "dismissed.sqlite3")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                first_id = store.add("First overdue reminder", due=datetime.now() - timedelta(minutes=10))
+                qr.present_due_reminders(store.due_for_alert(datetime.now(), catch_up=True))
+                self.qapp.processEvents()
+                self.assertEqual(qr.displayed_due_ids, {first_id})
+
+                # Closing the popup acknowledges the reminder but leaves it pending.
+                qr._user_dismiss_due_popup()
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+                self.assertEqual(store.get(first_id)["status"], "pending")
+
+                # A later reminder firing must not resurrect the dismissed one.
+                second_id = store.add("Second overdue reminder", due=datetime.now() - timedelta(minutes=1))
+                new_rows = store.due_for_alert(datetime.now(), catch_up=False)
+                self.assertEqual([int(r["id"]) for r in new_rows], [second_id])
+                qr.present_due_reminders(new_rows)
+                self.qapp.processEvents()
+                self.assertEqual(qr.displayed_due_ids, {second_id})
+
+                # Startup / wake-from-sleep catch-up still delivers every overdue pending row.
+                qr._user_dismiss_due_popup()
+                self.qapp.processEvents()
+                catch_up_rows = store.due_for_alert(datetime.now(), catch_up=True)
+                qr.present_due_reminders(catch_up_rows)
+                self.qapp.processEvents()
+                self.assertEqual(qr.displayed_due_ids, {first_id, second_id})
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_system_theme_light_dark_follow_and_due_done_contrast(self) -> None:
         light_css = app.build_stylesheet("light")
         dark_css = app.build_stylesheet("dark")
