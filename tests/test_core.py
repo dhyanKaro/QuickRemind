@@ -769,6 +769,67 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_delete_key_on_focused_list_card_requests_deletion(self) -> None:
+        from PySide6.QtGui import QKeyEvent
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "delete-key.sqlite3")
+            first_id = store.add("First delete-key entry")
+            second_id = store.add("Second delete-key entry")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+
+                def _card_for(reminder_id: int):
+                    for i in range(qr.list_cards_layout.count()):
+                        widget = qr.list_cards_layout.itemAt(i).widget()
+                        if widget is not None and widget.property("reminderId") == reminder_id:
+                            return widget
+                    return None
+
+                first_card = _card_for(first_id)
+                self.assertIsNotNone(first_card)
+                self.assertEqual(first_card.focusPolicy(), app.Qt.FocusPolicy.StrongFocus)
+                first_card.setFocus()
+                self.qapp.processEvents()
+
+                delete_key = QKeyEvent(
+                    app.QEvent.Type.KeyPress,
+                    app.Qt.Key.Key_Delete,
+                    app.Qt.KeyboardModifier.NoModifier,
+                )
+                # Answering No keeps the entry.
+                with mock.patch.object(
+                    app.QMessageBox,
+                    "question",
+                    return_value=app.QMessageBox.StandardButton.No,
+                ):
+                    app.QApplication.sendEvent(first_card, delete_key)
+                self.qapp.processEvents()
+                self.assertIsNotNone(store.get(first_id))
+
+                # Answering Yes deletes only that card's entry.
+                second_card = _card_for(second_id)
+                self.assertIsNotNone(second_card)
+                delete_key = QKeyEvent(
+                    app.QEvent.Type.KeyPress,
+                    app.Qt.Key.Key_Delete,
+                    app.Qt.KeyboardModifier.NoModifier,
+                )
+                with mock.patch.object(
+                    app.QMessageBox,
+                    "question",
+                    return_value=app.QMessageBox.StandardButton.Yes,
+                ):
+                    app.QApplication.sendEvent(second_card, delete_key)
+                self.qapp.processEvents()
+                self.assertIsNone(store.get(second_id))
+                self.assertIsNotNone(store.get(first_id))
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_list_scroll_position_preserved_across_row_actions(self) -> None:
         class _FakeEditDialog:
             def __init__(self, parent, row, on_save):

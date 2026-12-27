@@ -522,15 +522,24 @@ def build_stylesheet(theme_name: str = "light") -> str:
         border: 1px solid {t['card_border']};
         border-radius: 10px;
     }}
+    QFrame#card:focus {{
+        border: 1px solid {t['accent_border']};
+    }}
     QFrame#overdueCard {{
         background: {t['overdue_bg']};
         border: 1px solid {t['overdue_border']};
         border-radius: 10px;
     }}
+    QFrame#overdueCard:focus {{
+        border: 1px solid {t['accent_border']};
+    }}
     QFrame#completedCard {{
         background: {t['completed_bg']};
         border: 1px solid {t['completed_border']};
         border-radius: 10px;
+    }}
+    QFrame#completedCard:focus {{
+        border: 1px solid {t['accent_border']};
     }}
     QFrame#headerPanel {{
         background: {t['panel_bg']};
@@ -1384,6 +1393,22 @@ class ToastWindow(QWidget):
 # ---------------------------------------------------------------------------
 # Main application controller
 # ---------------------------------------------------------------------------
+
+class ListCard(QFrame):
+    """Focusable list card whose Delete key requests deleting the entry."""
+
+    def __init__(self, on_delete: Callable[[], None]):
+        super().__init__()
+        self._on_delete = on_delete
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if event.key() == Qt.Key.Key_Delete:
+            self._on_delete()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 class MainListWindow(QMainWindow):
     """Main single-list window; closing hides it to tray unless shutting down."""
@@ -2308,7 +2333,8 @@ class QuickRemindApp(QObject):
         rule = RecurrenceRule.from_json(row["recurrence"])
         is_overdue = (not completed) and due is not None and due <= now
 
-        card = QFrame()
+        card = ListCard(lambda: self._delete_from_list(row))
+        card.setProperty("reminderId", rid)
         if completed:
             card.setObjectName("completedCard")
         elif is_overdue:

@@ -32,6 +32,7 @@ Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
+Focus a list card and press Delete to remove that entry (after confirmation).
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).
 To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).

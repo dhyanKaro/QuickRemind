@@ -27,7 +27,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Recurring reminders that stay intact**: Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule.
 - **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
-- **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
+- **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Focus a card and press `Delete` to remove it (with confirmation). Window resizing is smooth, preview hints wrap cleanly, and controls use modern Windows 11 styling.
 - **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades, a rotating daily backup in `%LOCALAPPDATA%\QuickRemind\backups\` (last 7 kept), and a single-instance guard.
 
 ---
@@ -63,6 +63,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 | **`Escape`** (in Quick Capture / List / Dialogs) | Close window without saving |
 | **`Ctrl + L`** (in Quick Capture) | Switch directly to the main reminder list |
 | **`Ctrl + N`** (in Reminder List) | Jump to the quick-add bar |
+| **`Delete`** (focused card in Reminder List) | Delete the focused entry after confirmation |
 | **Left-click Tray Icon** | Toggle the main reminder list open/hidden |
 | **Right-click Tray Icon** | Open list, open Quick Capture, or exit QuickRemind |
 
