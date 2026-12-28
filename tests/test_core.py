@@ -148,6 +148,10 @@ class NaturalDateParsingTests(unittest.TestCase):
             core.parse_date_input("on the 15th", now=self.now, fallback_time=time(14, 30)),
             datetime(2027, 1, 15, 14, 30, 0),
         )
+        self.assertEqual(
+            core.parse_date_input("end of month", now=self.now, fallback_time=time(14, 30)),
+            datetime(2026, 12, 31, 14, 30, 0),
+        )
 
     # --- Calendar Dates ---
 
@@ -194,6 +198,31 @@ class NaturalDateParsingTests(unittest.TestCase):
                 entry = core.parse_entry(text, self.now)
                 self.assertEqual(entry.title, text)
                 self.assertIsNone(entry.due_at)
+
+    def test_end_of_month_uses_last_day_of_current_month(self) -> None:
+        entry = core.parse_entry("Review budget end of month", self.now)
+        self.assertEqual(entry.title, "Review budget")
+        self.assertEqual(entry.due_at, datetime(2026, 12, 31, 9, 0, 0))
+
+        the_end = core.parse_entry("Review budget at the end of the month at 5pm", self.now)
+        self.assertEqual(the_end.title, "Review budget")
+        self.assertEqual(the_end.due_at, datetime(2026, 12, 31, 17, 0, 0))
+
+    def test_end_of_month_rolls_forward_once_its_time_has_passed(self) -> None:
+        # On the last day: 9:00 AM still ahead -> today; already passed -> end of next month.
+        self.assertEqual(
+            core.parse_entry("Review budget end of month", datetime(2026, 12, 31, 8, 0)).due_at,
+            datetime(2026, 12, 31, 9, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Review budget end of month", datetime(2026, 12, 31, 10, 0)).due_at,
+            datetime(2027, 1, 31, 9, 0, 0),
+        )
+        # February ends on the 28th in 2027.
+        self.assertEqual(
+            core.parse_entry("Review budget end of month", datetime(2027, 2, 10, 10, 0)).due_at,
+            datetime(2027, 2, 28, 9, 0, 0),
+        )
 
     def test_slash_calendar_date(self) -> None:
         entry = core.parse_entry("Submit renewal 12/03/2027", self.now)
@@ -314,6 +343,7 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("Dinner Friday evening at 8", ["Friday", "evening at 8"]),
             ("Pay the invoice tomorrow at midnight", ["tomorrow", "at midnight"]),
             ("Pay bill on the 15th at 6pm", ["on the 15th", "at 6pm"]),
+            ("Review budget end of month", ["end of month"]),
             ("Just a plain note", []),
         ]
         for text, expected in cases:
