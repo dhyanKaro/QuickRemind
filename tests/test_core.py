@@ -745,6 +745,42 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_clear_completed_deletes_only_completed_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "clear_completed.sqlite3", auto_backup=False)
+            try:
+                t0 = datetime(2026, 12, 27, 12, 0, 0)
+                pending_dated = store.add("Pending dated", due=t0 + timedelta(hours=1), now=t0)
+                pending_undated = store.add("Pending undated", due=None, now=t0)
+                rule = core.RecurrenceRule(freq="daily", time_str="09:00")
+                recurring = store.add("Recurring daily", due=t0, recurrence=rule, now=t0)
+                # Completing a recurring entry keeps it pending; clear must never touch it.
+                store.complete(recurring, now=t0)
+                done_a = store.add("Done A", due=t0, now=t0)
+                done_b = store.add("Done B", due=t0 + timedelta(hours=2), now=t0)
+                store.complete(done_a, now=t0 + timedelta(minutes=5))
+                store.complete(done_b, now=t0 + timedelta(hours=3))
+                self.assertEqual(len(store.recent_completed()), 2)
+
+                calls: list[int] = []
+                store.add_listener(lambda: calls.append(1))
+                self.assertEqual(store.clear_completed(), 2)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(store.recent_completed(), [])
+                self.assertIsNone(store.get(done_a))
+                self.assertIsNone(store.get(done_b))
+                remaining = {int(r["id"]) for r in store.all_pending()}
+                self.assertEqual(remaining, {pending_dated, pending_undated, recurring})
+                recurring_row = store.get(recurring)
+                self.assertEqual(recurring_row["status"], "pending")
+                self.assertEqual(recurring_row["recurrence"], rule.to_json())
+                self.assertIsNotNone(recurring_row["due_at"])
+                # Empty state is a no-op and does not notify listeners again.
+                self.assertEqual(store.clear_completed(), 0)
+                self.assertEqual(len(calls), 1)
+            finally:
+                store.close()
+
     def test_v1_schema_migration_preserves_data_and_creates_backup(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "legacy.sqlite3"
@@ -2053,6 +2089,9 @@ class QtUiSmokeTests(unittest.TestCase):
                                 tokens.append(f"card:{title_label.text()}")
                             elif isinstance(widget, app.QLabel):
                                 tokens.append(f"label:{widget.objectName()}:{widget.text()}")
+                            else:
+                                for lbl in widget.findChildren(app.QLabel):
+                                    tokens.append(f"label:{lbl.objectName()}:{lbl.text()}")
                         return tokens
 
                     self.assertEqual(
@@ -2087,22 +2126,22 @@ class QtUiSmokeTests(unittest.TestCase):
                     # Showing completed keeps the existing Recently completed header.
                     qr.show_completed_checkbox.setChecked(True)
                     self.qapp.processEvents()
-                    completed_labels = [
-                        qr.list_cards_layout.itemAt(i).widget()
-                        for i in range(qr.list_cards_layout.count())
-                        if qr.list_cards_layout.itemAt(i).widget() is not None
-                        and isinstance(qr.list_cards_layout.itemAt(i).widget(), app.QLabel)
-                        and qr.list_cards_layout.itemAt(i).widget().text()
-                        == "Recently completed"
+                    # The header lives in a small row container alongside Clear completed.
+                    header_row = qr.list_cards_layout.itemAt(
+                        qr.list_cards_layout.count() - 2
+                    ).widget()
+                    self.assertIsNotNone(header_row)
+                    header_labels = [
+                        lbl for lbl in header_row.findChildren(app.QLabel)
+                        if lbl.text() == "Recently completed"
                     ]
-                    self.assertEqual(len(completed_labels), 1)
-                    self.assertEqual(completed_labels[0].objectName(), "muted")
-                    self.assertEqual(
-                        qr.list_cards_layout.itemAt(
-                            qr.list_cards_layout.count() - 2
-                        ).widget().text(),
-                        "Recently completed",
-                    )
+                    self.assertEqual(len(header_labels), 1)
+                    self.assertEqual(header_labels[0].objectName(), "muted")
+                    clear_buttons = [
+                        btn for btn in header_row.findChildren(app.QPushButton)
+                        if btn.text() == "Clear completed"
+                    ]
+                    self.assertEqual(len(clear_buttons), 1)
 
                     # Empty buckets omit their headers (remove Today and Upcoming entries).
                     for row in store.all_pending():
@@ -2120,6 +2159,94 @@ class QtUiSmokeTests(unittest.TestCase):
                             "label:muted:Recently completed",
                         ],
                     )
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_clear_completed_button_visibility_confirmation_and_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "clear_ui.sqlite3", auto_backup=False)
+            pending_id = store.add("Still pending")
+            done_ids = [store.add(f"Done {i}") for i in range(2)]
+            for rid in done_ids:
+                store.complete(rid)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+
+                def _layout_widgets():
+                    widgets = []
+                    for i in range(qr.list_cards_layout.count()):
+                        w = qr.list_cards_layout.itemAt(i).widget()
+                        if w is not None:
+                            widgets.append(w)
+                    return widgets
+
+                def _clear_buttons():
+                    found = []
+                    for w in _layout_widgets():
+                        found.extend(
+                            btn
+                            for btn in w.findChildren(app.QPushButton)
+                            if btn.text() == "Clear completed"
+                        )
+                    return found
+
+                def _completed_headers():
+                    found = []
+                    for w in _layout_widgets():
+                        if isinstance(w, app.QLabel) and w.text() == "Recently completed":
+                            found.append(w)
+                        elif not isinstance(w, app.ListCard):
+                            found.extend(
+                                lbl
+                                for lbl in w.findChildren(app.QLabel)
+                                if lbl.text() == "Recently completed"
+                            )
+                    return found
+
+                # Hidden while Show completed is unchecked.
+                self.assertEqual(_clear_buttons(), [])
+                self.assertEqual(_completed_headers(), [])
+
+                qr.show_completed_checkbox.setChecked(True)
+                self.qapp.processEvents()
+                buttons = _clear_buttons()
+                self.assertEqual(len(buttons), 1)
+                btn = buttons[0]
+                self.assertEqual(btn.objectName(), "rowAction")
+                self.assertEqual(len(_completed_headers()), 1)
+
+                # Answering No deletes nothing.
+                with mock.patch.object(qr, "_confirm_clear_completed", return_value=False):
+                    btn.click()
+                    self.qapp.processEvents()
+                self.assertEqual(len(store.recent_completed()), 2)
+                self.assertIsNotNone(store.get(pending_id))
+                self.assertEqual(len(_clear_buttons()), 1)
+
+                # Answering Yes clears only completed rows, refreshes list/tray, hides the action.
+                with mock.patch.object(
+                    qr, "_confirm_clear_completed", return_value=True
+                ), mock.patch.object(
+                    qr, "_refresh_tray_state", wraps=qr._refresh_tray_state
+                ) as tray_refresh:
+                    btn.click()
+                    self.qapp.processEvents()
+                self.assertGreaterEqual(tray_refresh.call_count, 1)
+                self.assertEqual(store.recent_completed(), [])
+                self.assertIsNotNone(store.get(pending_id))
+                self.assertEqual(_clear_buttons(), [])
+                self.assertEqual(_completed_headers(), [])
+                self.assertTrue(qr.show_completed_checkbox.isChecked())
+
+                # With no completed rows the action stays hidden even when toggled on.
+                qr.show_completed_checkbox.setChecked(False)
+                qr.show_completed_checkbox.setChecked(True)
+                self.qapp.processEvents()
+                self.assertEqual(_clear_buttons(), [])
+                self.assertEqual(_completed_headers(), [])
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

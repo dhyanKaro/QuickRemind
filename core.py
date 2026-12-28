@@ -1881,6 +1881,16 @@ class ReminderStore:
                 (limit,),
             ).fetchall()
 
+    def clear_completed(self) -> int:
+        """Delete only completed entries in one transaction; pending/recurring rows are untouched."""
+        with self.lock:
+            cur = self.conn.execute("DELETE FROM reminders WHERE status = 'completed'")
+            deleted = int(cur.rowcount) if cur.rowcount is not None and cur.rowcount > 0 else 0
+            self.conn.commit()
+        if deleted:
+            self._notify()
+        return deleted
+
     def act(
         self,
         reminder_id: int,

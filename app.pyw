@@ -2921,15 +2921,53 @@ class QuickRemindApp(QObject):
         if self.show_completed_checkbox.isChecked():
             completed_rows = self.store.recent_completed(limit=25)
             if completed_rows:
-                header = QLabel("Recently completed")
-                header.setObjectName("muted")
                 self.list_cards_layout.addSpacing(8)
-                self.list_cards_layout.addWidget(header)
+                header_row = QWidget(self.list_content)
+                header_row.setObjectName("transparentPane")
+                header_lay = QHBoxLayout(header_row)
+                header_lay.setContentsMargins(0, 0, 0, 0)
+                header_lay.setSpacing(8)
+                header = QLabel("Recently completed", header_row)
+                header.setObjectName("muted")
+                header_lay.addWidget(header)
+                header_lay.addStretch(1)
+                clear_btn = make_button("Clear completed", "rowAction", header_row)
+                clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                clear_btn.setAccessibleName("Clear completed entries")
+                clear_btn.clicked.connect(lambda _checked=False: self._clear_completed_from_list())
+                header_lay.addWidget(clear_btn)
+                self.list_cards_layout.addWidget(header_row)
                 for row in completed_rows:
                     self.list_cards_layout.addWidget(
                         self._build_list_card(row, now=now, completed=True)
                     )
         self._settle_list_scroll(scroll_pos)
+
+    def _confirm_clear_completed(self) -> bool:
+        box = QMessageBox(self.list_window)
+        box.setWindowTitle(APP_NAME)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("Clear completed entries?")
+        box.setInformativeText(
+            "This permanently removes completed entries from your list. Pending reminders are not affected."
+        )
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _clear_completed_from_list(self) -> None:
+        if not self.store.recent_completed(limit=1):
+            self.refresh_list_window()
+            return
+        if not self._confirm_clear_completed():
+            return
+        try:
+            self.store.clear_completed()
+        except Exception as exc:
+            log_error(f"Clear completed failed: {exc}")
+            return
+        self.refresh_list_window()
+        self._refresh_tray_state()
 
     def _build_list_card(self, row, now: datetime, completed: bool) -> QWidget:
         rid = int(row["id"])

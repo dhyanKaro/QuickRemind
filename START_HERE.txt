@@ -46,7 +46,9 @@ Click the QuickRemind system tray icon to toggle your list open or hidden (or pr
 Right-click the tray icon to pause reminders for 1 hour or until tomorrow at 9:00 AM, then resume when ready;
 pausing survives restarts and resume/expiry catches up missed reminders once without duplicates.
 Pending entries in the one list are grouped under subtle headers (Overdue, Today, Tomorrow, Upcoming, No date);
-empty groups are hidden, and Recently completed stays as its own section.
+empty groups are hidden, and Recently completed stays as its own section. When Show completed is checked and
+completed entries exist, a Clear completed button next to that header asks Yes/No and removes only completed
+entries; pending and recurring reminders are never touched.
 Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 Focus a list card and press Delete (or click Delete) to remove that entry immediately; an Undo toast stays for about 6 seconds to restore it.
