@@ -26,6 +26,7 @@ DEFAULT_REMINDER_TIME = time(9, 0)
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
 DB_PATH = APP_DIR / "quickremind.sqlite3"
 LOG_PATH = APP_DIR / "quickremind.log"
+LOG_MAX_BYTES = 256 * 1024  # rotate the active log at ~256 KB (one .log.1 backup kept)
 BACKUP_DIR_NAME = "backups"
 KEEP_DAILY_BACKUPS = 7
 
@@ -197,10 +198,27 @@ WEEKDAY_RE = re.compile(
 )
 
 
-def log_error(message: str) -> None:
+def log_error(
+    message: str,
+    log_path: Optional[Path] = None,
+    max_bytes: Optional[int] = None,
+) -> None:
+    """Append an error line, rotating the active log once it reaches ~256 KB.
+
+    Rotation renames the active file to ``<name>.1`` (replacing any previous
+    backup) before appending. All errors are swallowed so logging never breaks
+    the app, and only the active log path and its ``.1`` sibling are touched.
+    """
+    target = Path(log_path) if log_path is not None else LOG_PATH
+    limit = LOG_MAX_BYTES if max_bytes is None else int(max_bytes)
     try:
-        APP_DIR.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a", encoding="utf-8") as handle:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if limit > 0 and target.exists() and target.stat().st_size >= limit:
+                target.replace(target.with_name(target.name + ".1"))
+        except Exception:
+            pass
+        with target.open("a", encoding="utf-8") as handle:
             handle.write(f"\n[{datetime.now().isoformat(timespec='seconds')}] {message}\n")
     except Exception:
         pass

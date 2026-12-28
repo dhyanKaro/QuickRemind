@@ -107,7 +107,7 @@ Double-click **`run-tests.bat`**, or from the `quickremind` directory run:
 ## Technical Notes
 
 - Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, flat list rows with a bundled Inter typeface, custom app/tray icon, automatic Light/Dark theme following)
-- SQLite persistence (`core.py`, WAL mode, automatic pre-migration and daily rotating backups)
+- SQLite persistence (`core.py`, WAL mode, automatic pre-migration and daily rotating backups); the error log `%LOCALAPPDATA%\QuickRemind\quickremind.log` rotates to `quickremind.log.1` at ~256 KB and keeps one previous file
 - Naive local wall-clock timestamps (`YYYY-MM-DDTHH:MM:SS`, no UTC offset) stored in SQLite; sub-day relative durations and snooze use elapsed real-time arithmetic across DST, while calendar days and recurrence use local wall-clock time
 - Windows `RegisterHotKey` global shortcut (`Ctrl + Alt + Space`) and `WM_POWERBROADCAST` sleep-resume listener, using explicit 64-bit-safe Win32 ctypes signatures
 - `dateparser` fallback for uncommon date phrases (core relative/calendar/recurrence expressions parsed deterministically locally)

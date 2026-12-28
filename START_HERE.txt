@@ -54,4 +54,5 @@ After adding an entry in the list, focus stays in the quick-add bar for the next
 The list window remembers its size and position across launches; if that position is off-screen it resets/clamps safely to the current display.
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).
+The error log %LOCALAPPDATA%\QuickRemind\quickremind.log is rotated to quickremind.log.1 at about 256 KB, keeping one old copy.
 To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).

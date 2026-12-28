@@ -1053,8 +1053,60 @@ class LocalTimeAndDstTests(unittest.TestCase):
                 store.close()
 
 
+class LogRotationTests(unittest.TestCase):
+    def test_appends_without_rotating_below_threshold(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log_path = Path(temp) / "quickremind.log"
+            core.log_error("first", log_path=log_path, max_bytes=512)
+            core.log_error("second", log_path=log_path, max_bytes=512)
+            self.assertFalse((Path(temp) / "quickremind.log.1").exists())
+            content = log_path.read_text(encoding="utf-8")
+            self.assertIn("first", content)
+            self.assertIn("second", content)
+            self.assertLess(len(content.encode("utf-8")), 512)
+
+    def test_rotates_at_threshold_and_keeps_one_previous_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log_path = Path(temp) / "quickremind.log"
+            backup_path = Path(temp) / "quickremind.log.1"
+            unrelated = Path(temp) / "other.log"
+            unrelated.write_text("keep me", encoding="utf-8")
+            log_path.write_text("old-entry\n" * 40, encoding="utf-8")
+            self.assertGreaterEqual(log_path.stat().st_size, 300)
+
+            core.log_error("new-entry", log_path=log_path, max_bytes=300)
+            self.assertTrue(backup_path.exists())
+            self.assertIn("old-entry", backup_path.read_text(encoding="utf-8"))
+            active = log_path.read_text(encoding="utf-8")
+            self.assertIn("new-entry", active)
+            self.assertNotIn("old-entry", active)
+            self.assertLess(log_path.stat().st_size, 300)
+
+            # Exceeding the threshold again overwrites the single .1 backup.
+            log_path.write_text("second-generation\n" * 30, encoding="utf-8")
+            core.log_error("third-entry", log_path=log_path, max_bytes=300)
+            backup_text = backup_path.read_text(encoding="utf-8")
+            self.assertIn("second-generation", backup_text)
+            self.assertNotIn("old-entry", backup_text)
+            self.assertEqual([p.name for p in sorted(Path(temp).iterdir())], [
+                "other.log", "quickremind.log", "quickremind.log.1"
+            ])
+            self.assertEqual(unrelated.read_text(encoding="utf-8"), "keep me")
+
+    def test_default_rotation_threshold_is_256kb(self) -> None:
+        self.assertEqual(core.LOG_MAX_BYTES, 256 * 1024)
+
+    def test_logging_errors_are_swallowed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            blocker = Path(temp) / "not-a-directory"
+            blocker.write_text("file", encoding="utf-8")
+            # Parent path is a file, so open() fails; log_error must not raise.
+            core.log_error("boom", log_path=blocker / "quickremind.log")
+
+
 class ListBucketClassificationTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.now = datetime(2026, 12, 27, 16, 0, 0)
         self.now = datetime(2026, 12, 27, 16, 0, 0)
 
     def test_classify_due_bucket_boundaries(self) -> None:
