@@ -2251,8 +2251,19 @@ class QuickRemindApp(QObject):
         next_week_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "next_week"))
         actions.addWidget(next_week_btn)
 
-        snooze_btn = make_button("Snooze 10 Minutes", "", card)
-        snooze_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "snooze_10m"))
+        snooze_btn = make_button("Snooze", "", card)
+        snooze_menu = QMenu(snooze_btn)
+        snooze_menu.setObjectName("dueSnoozeMenu")
+        for label, preset in (
+            ("10 Minutes", "snooze_10m"),
+            ("1 Hour", "snooze_1h"),
+            ("This Evening", "this_evening"),
+        ):
+            menu_action = snooze_menu.addAction(label)
+            menu_action.triggered.connect(
+                lambda _checked=False, i=rid, p=preset: self._handle_due_action(i, p)
+            )
+        snooze_btn.setMenu(snooze_menu)
         actions.addWidget(snooze_btn)
 
         choose_btn = make_button("Choose Date…", "", card)

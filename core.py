@@ -1656,7 +1656,12 @@ class ReminderStore:
         now: Optional[datetime] = None,
         tz: Optional[tzinfo] = None,
     ) -> Optional[datetime]:
-        """Apply 'snooze_10m', 'tomorrow', or 'next_week' while preserving recurrence."""
+        """Apply a reschedule preset while preserving recurrence.
+
+        Presets: 'snooze'/'snooze_10m' (10 elapsed minutes), 'snooze_1h' (1 elapsed
+        hour), 'this_evening' (today 6:00 PM; tomorrow 9:00 AM once that has passed),
+        'tomorrow', and 'next_week'. Elapsed snoozes use DST-safe add_elapsed_local.
+        """
         now_dt = (now or datetime.now()).replace(microsecond=0)
         with self.lock:
             row = self.conn.execute(
@@ -1678,6 +1683,14 @@ class ReminderStore:
 
             if preset in ("snooze", "snooze_10m"):
                 target = add_elapsed_local(now_dt, timedelta(minutes=10), tz=tz)
+            elif preset == "snooze_1h":
+                target = add_elapsed_local(now_dt, timedelta(hours=1), tz=tz)
+            elif preset == "this_evening":
+                evening = datetime.combine(now_dt.date(), time(18, 0, 0))
+                if evening > now_dt:
+                    target = evening
+                else:
+                    target = datetime.combine(now_dt.date() + timedelta(days=1), DEFAULT_REMINDER_TIME)
             elif preset == "tomorrow":
                 target = datetime.combine(now_dt.date() + timedelta(days=1), preferred_time)
             elif preset == "next_week":
@@ -1839,10 +1852,17 @@ class ReminderStore:
         now: Optional[datetime] = None,
         tz: Optional[tzinfo] = None,
     ) -> None:
-        """Legacy helper supporting 'done', 'snooze', 'tomorrow', 'next_week'."""
+        """Legacy helper supporting 'done' and reschedule presets."""
         if action == "done":
             self.complete(reminder_id, now=now)
-        elif action in ("snooze", "snooze_10m", "tomorrow", "next_week"):
+        elif action in (
+            "snooze",
+            "snooze_10m",
+            "snooze_1h",
+            "this_evening",
+            "tomorrow",
+            "next_week",
+        ):
             self.reschedule_preset(reminder_id, action, now=now, tz=tz)
         else:
             raise ValueError(f"Unsupported action: {action}")
