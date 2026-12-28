@@ -235,6 +235,7 @@ class AppConfig:
     hotkey_modifiers: tuple[str, ...] = DEFAULT_HOTKEY_MODIFIERS
     hotkey_key: str = DEFAULT_HOTKEY_KEY
     default_time: time = DEFAULT_REMINDER_TIME
+    keep_capture_open: bool = False
 
 
 def normalize_hotkey_key(value: Any) -> Optional[str]:
@@ -324,10 +325,21 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         else:
             default_time_val = parsed_time
 
+    keep_open = False
+    if "keep_capture_open" in data:
+        raw_keep = data.get("keep_capture_open")
+        if isinstance(raw_keep, bool):
+            keep_open = raw_keep
+        else:
+            log_error(
+                "Invalid keep_capture_open in config (expected true or false); falling back to false."
+            )
+
     return AppConfig(
         hotkey_modifiers=modifiers,
         hotkey_key=key_name,
         default_time=default_time_val,
+        keep_capture_open=keep_open,
     )
 
 

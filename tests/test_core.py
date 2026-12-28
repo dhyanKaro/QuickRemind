@@ -1168,6 +1168,23 @@ class ConfigAndDefaultTimeTests(unittest.TestCase):
                 self.assertEqual(cfg.default_time, time(9, 0))
                 self.assertEqual(log_mock.call_count, 1)
 
+    def test_keep_capture_open_config_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            with mock.patch.object(core, "log_error") as log_mock:
+                self.assertFalse(core.load_config(path).keep_capture_open)
+            self.assertEqual(log_mock.call_count, 0)
+            path.write_text('{"keep_capture_open": true}', encoding="utf-8")
+            with mock.patch.object(core, "log_error") as log_mock:
+                self.assertTrue(core.load_config(path).keep_capture_open)
+            self.assertEqual(log_mock.call_count, 0)
+            for bad in ("true", 1, None, []):
+                path.write_text(core.json.dumps({"keep_capture_open": bad}), encoding="utf-8")
+                with mock.patch.object(core, "log_error") as log_mock:
+                    cfg = core.load_config(path)
+                self.assertFalse(cfg.keep_capture_open)
+                self.assertEqual(log_mock.call_count, 1)
+
     def test_hotkey_modifier_and_virtual_key_mapping(self) -> None:
         self.assertEqual(
             app.hotkey_modifier_flags(["ctrl", "alt"]),
@@ -2292,6 +2309,94 @@ class QtUiSmokeTests(unittest.TestCase):
                     self.assertIn("Ctrl+Shift+K", box.text())
                     box.close()
                 self.qapp.processEvents()
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_keep_capture_open_flag_both_states_and_empty_input(self) -> None:
+        from PySide6.QtGui import QKeyEvent
+
+        def _press_key(widget, key) -> None:
+            app.QApplication.sendEvent(
+                widget,
+                QKeyEvent(app.QEvent.Type.KeyPress, key, app.Qt.KeyboardModifier.NoModifier),
+            )
+            self.qapp.processEvents()
+
+        with tempfile.TemporaryDirectory() as temp:
+            # Default/false: save closes the capture window (unchanged behavior).
+            cfg_false = Path(temp) / "config_false.json"
+            cfg_false.write_text('{"keep_capture_open": false}', encoding="utf-8")
+            store_false = core.ReminderStore(Path(temp) / "close_mode.sqlite3", auto_backup=False)
+            qr_false = app.QuickRemindApp(
+                store=store_false, start_services=False, config_path=cfg_false
+            )
+            try:
+                qr_false.show_capture()
+                self.qapp.processEvents()
+                qr_false.capture_window.input.setPlainText("Close mode entry")
+                _press_key(qr_false.capture_window.input, app.Qt.Key.Key_Return)
+                self.assertEqual(len(store_false.all_pending()), 1)
+                self.assertIsNone(qr_false.capture_window)
+                # Empty Enter still closes without saving.
+                qr_false.show_capture()
+                self.qapp.processEvents()
+                _press_key(qr_false.capture_window.input, app.Qt.Key.Key_Return)
+                self.assertEqual(len(store_false.all_pending()), 1)
+                self.assertIsNone(qr_false.capture_window)
+            finally:
+                qr_false.shutdown()
+                self.qapp.processEvents()
+
+            # True: save clears input/preview and keeps the same window open and focused.
+            cfg_true = Path(temp) / "config_true.json"
+            cfg_true.write_text('{"keep_capture_open": true}', encoding="utf-8")
+            store_true = core.ReminderStore(Path(temp) / "open_mode.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(
+                store=store_true, start_services=False, config_path=cfg_true
+            )
+            try:
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                self.assertIsNotNone(cap)
+                cap.input.setPlainText("Stay open entry one")
+                self.qapp.processEvents()
+                self.assertTrue(cap.input.matched_spans == ())
+                _press_key(cap.input, app.Qt.Key.Key_Return)
+                self.assertEqual(len(store_true.all_pending()), 1)
+                self.assertIs(qr.capture_window, cap)
+                self.assertTrue(cap.isVisible())
+                self.assertEqual(cap.input.toPlainText(), "")
+                self.assertEqual(cap.input.matched_spans, ())
+                self.assertEqual(cap.preview_label.text(), "Saved without a due date.")
+                self.assertEqual(cap.preview_label.objectName(), "previewMuted")
+                self.assertIs(self.qapp.focusWidget(), cap.input)
+
+                # Clicking Add saves another entry and stays open too.
+                cap.input.setPlainText("Stay open entry two")
+                self.qapp.processEvents()
+                cap.add_btn.click()
+                self.qapp.processEvents()
+                self.assertEqual(len(store_true.all_pending()), 2)
+                self.assertIs(qr.capture_window, cap)
+                self.assertEqual(cap.input.toPlainText(), "")
+                self.assertIs(self.qapp.focusWidget(), cap.input)
+
+                # Enter on an empty input closes even in keep-open mode.
+                _press_key(cap.input, app.Qt.Key.Key_Return)
+                self.assertEqual(len(store_true.all_pending()), 2)
+                self.assertIsNone(qr.capture_window)
+
+                # Escape still closes without saving.
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                cap.input.setPlainText("Draft to discard")
+                self.qapp.processEvents()
+                _press_key(cap.input, app.Qt.Key.Key_Escape)
+                self.assertEqual(len(store_true.all_pending()), 2)
+                self.assertIsNone(qr.capture_window)
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

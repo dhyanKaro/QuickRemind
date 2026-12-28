@@ -2540,8 +2540,15 @@ class QuickRemindApp(QObject):
             log_error(f"Save capture failed: {exc}\n{traceback.format_exc()}")
             QMessageBox.critical(win, APP_NAME, f"Could not save reminder.\n\n{exc}")
             return
-        self.hide_capture()
-        self._show_saved_toast(parsed)
+        if self.config.keep_capture_open:
+            win.input.clear()
+            self._show_saved_toast(parsed)
+            win.raise_()
+            win.activateWindow()
+            win.input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+        else:
+            self.hide_capture()
+            self._show_saved_toast(parsed)
         QTimer.singleShot(150, lambda: self._check_due(catch_up=False))
 
     def hide_capture(self) -> None:

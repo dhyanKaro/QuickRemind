@@ -10,7 +10,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ## Features
 
-- **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`. It opens on the monitor where the cursor is and is clamped to fit fully inside that monitor's available area, including high-DPI and mixed-DPI multi-monitor setups.
+- **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`. It opens on the monitor where the cursor is and is clamped to fit fully inside that monitor's available area, including high-DPI and mixed-DPI multi-monitor setups. Set `"keep_capture_open": true` in `config.json` to keep the capture bar open, cleared, and focused after each save for rapid entry (press `Enter` on an empty input or `Escape` to close).
 - **Local natural-language date & recurrence parsing**: Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
   - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`, `Call mom in an hour and a half`, `Call mom 2 hours from now`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`, `Pay bill on the 15th`, `Review budget end of month`
@@ -35,11 +35,12 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   ```json
   {
     "hotkey": { "modifiers": ["ctrl", "alt"], "key": "Space" },
-    "default_time": "09:00"
+    "default_time": "09:00",
+    "keep_capture_open": false
   }
   ```
 
-  `modifiers` accepts any subset of `ctrl`, `alt`, `shift`, `win`; `key` accepts `Space`, `F1`–`F24`, a single letter `A`–`Z`, or a digit `0`–`9`. `default_time` is 24-hour `HH:MM` (default `09:00`). The tray Quick Capture entry and the hotkey-conflict warning show the configured combination, and the configured default time is used for date-only entries, recurring entries without a time, and list/dialog date parsing.
+  `modifiers` accepts any subset of `ctrl`, `alt`, `shift`, `win`; `key` accepts `Space`, `F1`–`F24`, a single letter `A`–`Z`, or a digit `0`–`9`. `default_time` is 24-hour `HH:MM` (default `09:00`). `keep_capture_open` (default `false`) saves with `Enter`/Add, clears the input and preview, and keeps Quick Capture open and focused for the next entry; pressing `Enter` on an empty input or `Escape` still closes it. The tray Quick Capture entry and the hotkey-conflict warning show the configured combination, and the configured default time is used for date-only entries, recurring entries without a time, and list/dialog date parsing.
 - **Starts quietly in the tray after the first run**: The very first launch opens the reminder list so new users can see where everything lives; every later launch (including Windows startup) starts minimized to the system tray, ready for `Ctrl + Alt + Space` or a click on the tray icon. Passing `--list` or `--capture` still opens that window immediately on any launch.
 - **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
 - **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Subtle non-interactive section headers (`Overdue`, `Today`, `Tomorrow`, `Upcoming`, `No date`) group the same single list, appearing only when that group has entries while `Recently completed` keeps its existing section. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Focus a card and press `Delete` (or click **Delete**) to remove it immediately; a toast with an **Undo** button appears for about 6 seconds and restores the exact entry if clicked. After adding an entry, keyboard focus stays in the quick-add bar so you can type the next one right away. When **Show completed** is checked and completed entries exist, a compact **Clear completed** button appears next to the **Recently completed** header; after a Yes/No confirmation it permanently deletes only completed entries (pending and recurring reminders are never touched) and hides itself when nothing remains. Each row shows **Done** and **Delete**; hover a row (or Tab to it) to reveal **Tomorrow**, **Date…**, and **Edit**. Window resizing is smooth, preview hints wrap cleanly, and controls use a flat Windows 11-style look with the bundled Inter font. The list window remembers its size and position across launches (saved to `%LOCALAPPDATA%\QuickRemind\list_window_state.json`); if a saved position is off-screen after a monitor change it is clamped back on-screen or resets to a centered 780x620 window, while a first launch keeps the default size. Only the main list window is remembered.
@@ -75,8 +76,8 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 | Shortcut / Control | Action |
 | --- | --- |
 | **`Ctrl + Alt + Space`** (Global, default; configurable) | Open floating Quick Capture from any app (change via `hotkey` in `config.json`) |
-| **`Enter`** (in Quick Capture / Dialogs) | Save entry / confirm reschedule |
-| **`Escape`** (in Quick Capture / List / Dialogs) | Close window without saving |
+| **`Enter`** (in Quick Capture / Dialogs) | Save entry / confirm reschedule (with `keep_capture_open`, clears and stays open; empty input closes) |
+| **`Escape`** (in Quick Capture / List / Dialogs) | Close window without saving (always closes Quick Capture even with `keep_capture_open`) |
 | **`Ctrl + L`** (in Quick Capture) | Switch directly to the main reminder list |
 | **`Ctrl + N`** (in Reminder List) | Jump to the quick-add bar |
 | **`Delete`** (focused card in Reminder List) | Delete the focused entry immediately (Undo toast for ~6 seconds) |

@@ -24,7 +24,8 @@ Examples:
 As you type, recognized date, time, and recurrence phrases are highlighted directly in the
 input box, and a preview below shows the exact due date or recurring schedule before saving.
 Date-only entries default to 9:00 AM local time (optional config.json in %LOCALAPPDATA%\QuickRemind
-can change default_time and the global hotkey; invalid/missing values fall back safely).
+can change default_time, the global hotkey, and keep_capture_open to stay open for rapid entry;
+invalid/missing values fall back safely).
 Entries without a date are saved to your list
 with no due date. QuickRemind never fetches quotes or uses AI; it stores exactly the text you type.
 Due times are stored as local wall-clock time (not UTC), so a 9:00 AM reminder stays 9:00 AM in
