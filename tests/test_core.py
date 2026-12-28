@@ -830,6 +830,64 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_list_add_bar_keeps_focus_after_adding(self) -> None:
+        from PySide6.QtGui import QKeyEvent
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "add-focus.sqlite3")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+                add_input = qr.list_add_input
+                self.assertIs(self.qapp.focusWidget(), add_input)
+
+                def _press_enter() -> None:
+                    event = QKeyEvent(
+                        app.QEvent.Type.KeyPress,
+                        app.Qt.Key.Key_Return,
+                        app.Qt.KeyboardModifier.NoModifier,
+                    )
+                    app.QApplication.sendEvent(add_input, event)
+                    self.qapp.processEvents()
+
+                # Enter-submit path keeps focus on the add bar for the next entry.
+                add_input.setPlainText("First focus entry")
+                self.qapp.processEvents()
+                _press_enter()
+                self.assertEqual(add_input.toPlainText(), "")
+                self.assertIs(self.qapp.focusWidget(), add_input)
+                self.assertTrue(add_input.hasFocus())
+
+                # Add-button path (with the button holding focus as after a click).
+                add_input.setPlainText("Second focus entry")
+                self.qapp.processEvents()
+                qr.list_add_btn.setFocus()
+                self.qapp.processEvents()
+                self.assertIs(self.qapp.focusWidget(), qr.list_add_btn)
+                qr.list_add_btn.click()
+                self.qapp.processEvents()
+                self.assertEqual(add_input.toPlainText(), "")
+                self.assertIs(self.qapp.focusWidget(), add_input)
+
+                # Consecutive typing continues immediately after adding.
+                add_input.setPlainText("Third focus entry")
+                self.qapp.processEvents()
+                _press_enter()
+                self.assertIs(self.qapp.focusWidget(), add_input)
+                self.assertEqual(len(store.all_pending()), 3)
+
+                # Clicking Add with an empty bar also returns focus to the bar.
+                qr.list_add_btn.setFocus()
+                self.qapp.processEvents()
+                qr.list_add_btn.click()
+                self.qapp.processEvents()
+                self.assertEqual(len(store.all_pending()), 3)
+                self.assertIs(self.qapp.focusWidget(), add_input)
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_list_scroll_position_preserved_across_row_actions(self) -> None:
         class _FakeEditDialog:
             def __init__(self, parent, row, on_save):

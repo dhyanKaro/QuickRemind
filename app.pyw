@@ -2234,18 +2234,36 @@ class QuickRemindApp(QObject):
         label.style().unpolish(label)
         label.style().polish(label)
 
+    def _focus_list_add_input(self) -> None:
+        if self.list_add_input is None:
+            return
+        self.list_add_input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+
+    def _ensure_list_add_focus(self) -> None:
+        # Deferred safety net: refocus the add bar after queued store refreshes,
+        # unless the user has deliberately moved focus somewhere else.
+        if self.list_add_input is None or self.list_window is None:
+            return
+        if not self.list_window.isVisible() or not self.list_window.isActiveWindow():
+            return
+        focus = QApplication.focusWidget()
+        if focus is None or focus is self.list_add_btn:
+            self._focus_list_add_input()
+
     def _add_from_list_window(self) -> None:
         if self.list_add_input is None:
             return
         text = self.list_add_input.toPlainText().strip()
         if not text:
+            self._focus_list_add_input()
             return
         parsed = parse_entry(text, now=datetime.now())
         self.store.add_parsed(parsed)
         self.list_add_input.clear()
         self._update_list_add_preview()
         self.refresh_list_window()
-        self.list_add_input.setFocus()
+        self._focus_list_add_input()
+        QTimer.singleShot(0, self._ensure_list_add_focus)
 
     def _settle_list_scroll(self, scroll_pos: int) -> None:
         # Explicitly show rebuilt widgets and flush pending layout requests so the
