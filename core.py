@@ -179,6 +179,12 @@ SLASH_DATE_RE = re.compile(
     r"\b(?:on\s+)?(?P<month>0?[1-9]|1[0-2])/(?P<day>0?[1-9]|[12]\d|3[01])(?:/(?P<year>\d{2}|\d{4}))?\b",
     re.IGNORECASE,
 )
+# "on the 15th" / "on the 1st" (a specific day of an upcoming month). "on" is required
+# so bare ordinals in prose ("ranked 15th") are never turned into dates.
+DAY_OF_MONTH_RE = re.compile(
+    r"\bon\s+(?:the\s+)?(?P<day>\d{1,2})(?:st|nd|rd|th)\b",
+    re.IGNORECASE,
+)
 WEEKDAY_RE = re.compile(
     r"\b(?:on\s+)?(?:(?P<mod>next|this)\s+)?(?P<weekday>mon(?:day)?|tue(?:sday)?|"
     r"wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
@@ -757,6 +763,17 @@ def _future_weekday(now: datetime, weekday: int, modifier: Optional[str], target
     return now.date() + timedelta(days=delta)
 
 
+def _next_day_of_month(now: datetime, day: int, target_time: time) -> tuple[Optional[datetime], Optional[date]]:
+    """Next future occurrence of a bare day-of-month, skipping months that lack that day."""
+    year, month = now.year, now.month
+    for _ in range(13):
+        d_opt = safe_date(year, month, day)
+        if d_opt and datetime.combine(d_opt, target_time) > now:
+            return datetime.combine(d_opt, target_time), d_opt
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return None, None
+
+
 def _relative_due(
     now: datetime, amount: int, unit: str, eff_time: time, tz: Optional[tzinfo]
 ) -> tuple[datetime, date]:
@@ -922,7 +939,16 @@ def _extract_date(
                     _mask_span(spans, *m.span())
                     return datetime.combine(d_opt, eff_time), d_opt
 
-    # 9. Next week / month / year
+    # 9. Day of month: "on the 15th" (rolls to the next month that has that day)
+    m = DAY_OF_MONTH_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        day_num = int(m.group("day"))
+        due_opt, d_opt = _next_day_of_month(now, day_num, eff_time)
+        if due_opt is not None and d_opt is not None:
+            _mask_span(spans, *m.span())
+            return due_opt, d_opt
+
+    # 10. Next week / month / year
     m = re.search(r"\bnext\s+(?P<period>week|month|year)\b", text, re.IGNORECASE)
     if m and not _overlaps(spans, *m.span()):
         period = m.group("period").lower()
@@ -935,7 +961,7 @@ def _extract_date(
             d = date(now.year + 1, 1, 1)
         return datetime.combine(d, eff_time), d
 
-    # 10. Weekdays: "Friday", "this Tuesday", "next Monday"
+    # 11. Weekdays: "Friday", "this Tuesday", "next Monday"
     m = WEEKDAY_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         # Guard against "Sun" inside capitalized expressions if unlikely, though \b handles words;

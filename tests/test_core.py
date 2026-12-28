@@ -144,6 +144,10 @@ class NaturalDateParsingTests(unittest.TestCase):
             core.parse_date_input("in 3 days", now=self.now, fallback_time=time(9, 0)),
             datetime(2026, 12, 30, 9, 0, 0),
         )
+        self.assertEqual(
+            core.parse_date_input("on the 15th", now=self.now, fallback_time=time(14, 30)),
+            datetime(2027, 1, 15, 14, 30, 0),
+        )
 
     # --- Calendar Dates ---
 
@@ -157,6 +161,39 @@ class NaturalDateParsingTests(unittest.TestCase):
         entry = core.parse_entry("Renew passport December 3rd, 2027", self.now)
         self.assertEqual(entry.title, "Renew passport")
         self.assertEqual(entry.due_at, datetime(2027, 12, 3, 9, 0, 0))
+
+    def test_day_of_month_rolls_to_next_future_occurrence(self) -> None:
+        # Dec 27 -> "on the 15th" is next month's 15th at the default 9:00 AM.
+        entry = core.parse_entry("Pay bill on the 15th", self.now)
+        self.assertEqual(entry.title, "Pay bill")
+        self.assertEqual(entry.due_at, datetime(2027, 1, 15, 9, 0, 0))
+
+        with_time = core.parse_entry("Pay bill on the 15th at 6pm", self.now)
+        self.assertEqual(with_time.title, "Pay bill")
+        self.assertEqual(with_time.due_at, datetime(2027, 1, 15, 18, 0, 0))
+
+        # Same-day 9:00 AM still in the future -> today; already passed -> next month.
+        self.assertEqual(
+            core.parse_entry("Pay bill on the 15th", datetime(2026, 12, 15, 8, 0)).due_at,
+            datetime(2026, 12, 15, 9, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Pay bill on the 15th", datetime(2026, 12, 15, 10, 0)).due_at,
+            datetime(2027, 1, 15, 9, 0, 0),
+        )
+
+    def test_day_of_month_skips_months_without_that_day(self) -> None:
+        # February has no 31st, so "on the 31st" in February means March 31st.
+        entry = core.parse_entry("Report on the 31st", datetime(2027, 2, 10, 10, 0))
+        self.assertEqual(entry.title, "Report")
+        self.assertEqual(entry.due_at, datetime(2027, 3, 31, 9, 0, 0))
+
+    def test_bare_ordinal_without_on_is_not_a_date(self) -> None:
+        for text in ("Ranked 15th overall", "See you the 15th"):
+            with self.subTest(text=text):
+                entry = core.parse_entry(text, self.now)
+                self.assertEqual(entry.title, text)
+                self.assertIsNone(entry.due_at)
 
     def test_slash_calendar_date(self) -> None:
         entry = core.parse_entry("Submit renewal 12/03/2027", self.now)
@@ -276,6 +313,7 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("Call mom 2 hours from now", ["2 hours from now"]),
             ("Dinner Friday evening at 8", ["Friday", "evening at 8"]),
             ("Pay the invoice tomorrow at midnight", ["tomorrow", "at midnight"]),
+            ("Pay bill on the 15th at 6pm", ["on the 15th", "at 6pm"]),
             ("Just a plain note", []),
         ]
         for text, expected in cases:

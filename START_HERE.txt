@@ -13,6 +13,7 @@ Examples:
   Dinner Friday evening at 8
   Pay the invoice tomorrow at midnight
   Renew passport December 3rd
+  Pay bill on the 15th
   Book the trip next year
   "Simplicity is prerequisite for reliability." every Sunday
   Review this document every Monday at 10am
