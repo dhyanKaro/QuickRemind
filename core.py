@@ -246,6 +246,24 @@ def format_due_datetime(due: Optional[datetime], now: Optional[datetime] = None)
     return f"{due.strftime('%a, %b')} {due.day}, {due.year} at {clock}"
 
 
+def format_overdue_duration(due: datetime, now: Optional[datetime] = None) -> str:
+    """Human-readable elapsed time since ``due``: '<1 min', '12 min', '2h 15m', '3d 4h'."""
+    now = now or datetime.now()
+    seconds = max(0, int((now - due).total_seconds()))
+    if seconds < 60:
+        return "<1 min"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = minutes // 60
+    if hours < 24:
+        remainder_minutes = minutes % 60
+        return f"{hours}h" if remainder_minutes == 0 else f"{hours}h {remainder_minutes}m"
+    days = hours // 24
+    remainder_hours = hours % 24
+    return f"{days}d" if remainder_hours == 0 else f"{days}d {remainder_hours}h"
+
+
 LIST_BUCKETS = ("overdue", "today", "tomorrow", "upcoming", "no_date")
 
 

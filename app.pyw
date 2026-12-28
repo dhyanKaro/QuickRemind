@@ -33,6 +33,7 @@ from core import (  # noqa: E402
     add_elapsed_local,
     classify_due_bucket,
     format_due_datetime,
+    format_overdue_duration,
     log_error,
     parse_date_input,
     parse_entry,
@@ -2224,8 +2225,13 @@ class QuickRemindApp(QObject):
 
         meta_parts: list[str] = []
         if due is not None:
-            prefix = "Overdue" if is_overdue else "Due"
-            meta_parts.append(f"{prefix} · {format_due_detail(due, now=now)}")
+            if is_overdue:
+                meta_parts.append(
+                    f"Overdue · {format_overdue_duration(due, now=now)} · "
+                    f"{format_due_detail(due, now=now)}"
+                )
+            else:
+                meta_parts.append(f"Due · {format_due_detail(due, now=now)}")
         else:
             meta_parts.append("No due date")
         if rule is not None:
@@ -2660,7 +2666,10 @@ class QuickRemindApp(QObject):
         else:
             if due is not None:
                 if is_overdue:
-                    meta_parts.append(f"Overdue  ·  {format_due_detail(due, now=now)}")
+                    meta_parts.append(
+                        f"Overdue · {format_overdue_duration(due, now=now)} · "
+                        f"{format_due_detail(due, now=now)}"
+                    )
                 else:
                     meta_parts.append(f"Due {format_due_detail(due, now=now)}")
             else:

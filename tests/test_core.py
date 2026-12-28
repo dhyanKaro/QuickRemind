@@ -1090,6 +1090,37 @@ class ListBucketClassificationTests(unittest.TestCase):
         )
 
 
+class OverdueDurationFormattingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.now = datetime(2026, 12, 27, 16, 0, 0)
+
+    def _format(self, **elapsed) -> str:
+        return core.format_overdue_duration(self.now - timedelta(**elapsed), self.now)
+
+    def test_under_one_minute(self) -> None:
+        self.assertEqual(self._format(seconds=0), "<1 min")
+        self.assertEqual(self._format(seconds=30), "<1 min")
+        self.assertEqual(self._format(seconds=59), "<1 min")
+        # A future due time clamps to the under-one-minute bucket.
+        self.assertEqual(core.format_overdue_duration(self.now + timedelta(minutes=5), self.now), "<1 min")
+
+    def test_minutes(self) -> None:
+        self.assertEqual(self._format(seconds=60), "1 min")
+        self.assertEqual(self._format(minutes=12), "12 min")
+        self.assertEqual(self._format(minutes=59, seconds=59), "59 min")
+
+    def test_hour_rollover(self) -> None:
+        self.assertEqual(self._format(minutes=59), "59 min")
+        self.assertEqual(self._format(minutes=60), "1h")
+        self.assertEqual(self._format(hours=2, minutes=15), "2h 15m")
+        self.assertEqual(self._format(hours=23, minutes=59), "23h 59m")
+
+    def test_day_rollover(self) -> None:
+        self.assertEqual(self._format(hours=24), "1d")
+        self.assertEqual(self._format(days=1, hours=2), "1d 2h")
+        self.assertEqual(self._format(days=3, hours=4, minutes=15), "3d 4h")
+
+
 class QtUiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -1215,6 +1246,65 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.list_window.close()
                 self.qapp.processEvents()
                 self.assertFalse(qr.list_window.isVisible())
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_overdue_meta_includes_elapsed_duration_in_popup_and_list(self) -> None:
+        fixed_now = datetime(2026, 12, 27, 16, 15, 0)
+
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "overdue_meta.sqlite3", auto_backup=False)
+            overdue_id = store.add(
+                "Overdue meta", due=datetime(2026, 12, 27, 14, 0, 0), now=fixed_now
+            )
+            upcoming_id = store.add(
+                "Upcoming meta", due=datetime(2026, 12, 27, 18, 0, 0), now=fixed_now
+            )
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                with mock.patch.object(app, "datetime", _FixedDateTime):
+                    qr.present_due_reminders(
+                        store.due_for_alert(fixed_now, catch_up=True), now=fixed_now
+                    )
+                    self.qapp.processEvents()
+                    popup_metas = [
+                        lbl.text()
+                        for lbl in qr.due_window.findChildren(app.QLabel)
+                        if lbl.objectName() == "cardMetaOverdue"
+                    ]
+                    self.assertEqual(popup_metas, ["Overdue · 2h 15m · Today · 2:00 PM"])
+                    # Non-overdue due-popup wording stays unchanged.
+                    upcoming_card = qr._build_due_card(store.get(upcoming_id), fixed_now)
+                    upcoming_meta = next(
+                        lbl.text()
+                        for lbl in upcoming_card.findChildren(app.QLabel)
+                        if lbl.objectName() == "cardMeta"
+                    )
+                    self.assertEqual(upcoming_meta, "Due · Today · 6:00 PM")
+                    qr._user_dismiss_due_popup()
+                    self.qapp.processEvents()
+
+                    qr.show_list_window()
+                    self.qapp.processEvents()
+                    list_overdue_metas = [
+                        lbl.text()
+                        for lbl in qr.list_window.findChildren(app.QLabel)
+                        if lbl.objectName() == "cardMetaOverdue"
+                    ]
+                    self.assertEqual(list_overdue_metas, ["Overdue · 2h 15m · Today · 2:00 PM"])
+                    list_normal_metas = [
+                        lbl.text()
+                        for lbl in qr.list_window.findChildren(app.QLabel)
+                        if lbl.objectName() == "cardMeta"
+                    ]
+                    self.assertIn("Due Today · 6:00 PM", list_normal_metas)
+                    self.assertEqual(store.get(overdue_id)["status"], "pending")
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

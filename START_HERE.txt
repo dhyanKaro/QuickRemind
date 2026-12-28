@@ -32,6 +32,7 @@ Snooze menu's 10 Minutes and 1 Hour options) count real elapsed time across DST.
 
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
 QuickRemind pops up with Done, Tomorrow, Next Week, Snooze, and Choose Date actions.
+Overdue popup and list cards show elapsed overdue time (for example Overdue · 2h 15m · Today · 2:00 PM).
 Snooze opens a small menu: 10 Minutes, 1 Hour, and This Evening (today 6:00 PM, or tomorrow
 9:00 AM if 6:00 PM has already passed).
 On a recurring reminder, Tomorrow or Next Week moves just that occurrence and keeps the schedule;
