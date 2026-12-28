@@ -1274,6 +1274,7 @@ class ReminderStore:
             self.conn.commit()
 
         self._ensure_indexes()
+        self._ensure_state_table()
         self.conn.commit()
 
     def _backup_database_file(self) -> Optional[Path]:
@@ -1390,10 +1391,16 @@ class ReminderStore:
             """
         )
         self._ensure_indexes()
+        self._ensure_state_table()
 
     def _ensure_indexes(self) -> None:
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_reminders_status_due ON reminders(status, due_at)"
+        )
+
+    def _ensure_state_table(self) -> None:
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         )
 
     def _migrate_to_v2(self, existing_cols: dict[str, sqlite3.Row]) -> None:
@@ -1746,6 +1753,42 @@ class ReminderStore:
                 )
                 self.conn.commit()
             return rows
+
+    def get_paused_until(self) -> Optional[datetime]:
+        """Persisted pause expiry as a naive local wall-clock datetime, if any."""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT value FROM app_state WHERE key = 'paused_until'"
+            ).fetchone()
+        if row is None or not row["value"]:
+            return None
+        try:
+            return datetime.fromisoformat(str(row["value"]))
+        except ValueError:
+            return None
+
+    def set_paused_until(self, paused_until: Optional[datetime]) -> None:
+        """Persist (or clear) the reminder pause expiry and notify listeners."""
+        with self.lock:
+            if paused_until is None:
+                self.conn.execute("DELETE FROM app_state WHERE key = 'paused_until'")
+            else:
+                stamp = paused_until.replace(microsecond=0).isoformat(timespec="seconds")
+                self.conn.execute(
+                    """
+                    INSERT INTO app_state (key, value) VALUES ('paused_until', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """,
+                    (stamp,),
+                )
+            self.conn.commit()
+        self._notify()
+
+    def is_paused(self, now: Optional[datetime] = None) -> bool:
+        paused_until = self.get_paused_until()
+        if paused_until is None:
+            return False
+        return paused_until > (now or datetime.now())
 
     def due_pending(self, now: Optional[datetime] = None) -> list[sqlite3.Row]:
         """All currently due/overdue pending reminders."""

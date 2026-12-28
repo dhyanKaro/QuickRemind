@@ -772,6 +772,37 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_paused_until_persists_across_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "pause.sqlite3"
+            until = datetime(2026, 1, 15, 15, 30, 0)
+            store = core.ReminderStore(db_path)
+            try:
+                self.assertIsNone(store.get_paused_until())
+                self.assertFalse(store.is_paused(until - timedelta(hours=1)))
+                store.set_paused_until(until)
+                self.assertEqual(store.get_paused_until(), until)
+                self.assertTrue(store.is_paused(until - timedelta(seconds=1)))
+                self.assertFalse(store.is_paused(until))
+            finally:
+                store.close()
+
+            restarted = core.ReminderStore(db_path)
+            try:
+                self.assertEqual(restarted.get_paused_until(), until)
+                self.assertTrue(restarted.is_paused(until - timedelta(minutes=1)))
+                restarted.set_paused_until(None)
+                self.assertIsNone(restarted.get_paused_until())
+            finally:
+                restarted.close()
+
+            reopened = core.ReminderStore(db_path)
+            try:
+                self.assertIsNone(reopened.get_paused_until())
+                self.assertFalse(reopened.is_paused(until - timedelta(minutes=1)))
+            finally:
+                reopened.close()
+
 
 class LocalTimeAndDstTests(unittest.TestCase):
     """Pins the naive local wall-clock storage contract documented in README/AGENTS."""
@@ -1035,6 +1066,104 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.list_window.close()
                 self.qapp.processEvents()
                 self.assertFalse(qr.list_window.isVisible())
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_tray_pause_options_tooltip_expiry_and_resume_catch_up(self) -> None:
+        class _FakeTray:
+            def __init__(self) -> None:
+                self.tooltip = ""
+                self.icon = None
+
+            def setToolTip(self, text: str) -> None:
+                self.tooltip = text
+
+            def setIcon(self, icon) -> None:
+                self.icon = icon
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "pause_ui.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr._build_tray_menu()
+                qr.tray_icon = _FakeTray()
+                t0 = datetime(2026, 1, 15, 10, 0, 0)
+                rid = store.add(
+                    "Missed while paused",
+                    due=t0 - timedelta(minutes=5),
+                    now=t0 - timedelta(minutes=10),
+                )
+
+                qr._refresh_tray_state(t0)
+                self.assertIsNotNone(qr._pause_1h_action)
+                self.assertIsNotNone(qr._pause_tomorrow_action)
+                self.assertIsNotNone(qr._resume_action)
+                self.assertEqual(qr._pause_1h_action.text(), "Pause reminders for 1 hour")
+                self.assertEqual(qr._pause_tomorrow_action.text(), "Pause until tomorrow (9:00 AM)")
+                self.assertEqual(qr._resume_action.text(), "Resume reminders")
+                self.assertTrue(qr._pause_1h_action.isEnabled())
+                self.assertTrue(qr._pause_tomorrow_action.isEnabled())
+                self.assertFalse(qr._resume_action.isEnabled())
+                self.assertIn("1 due", qr.tray_icon.tooltip)
+
+                # Pause for one hour: persists, updates tooltip/menu, suppresses due popups.
+                until = qr.pause_reminders_for_one_hour(now=t0)
+                self.assertEqual(until, t0 + timedelta(hours=1))
+                self.assertEqual(store.get_paused_until(), until)
+                self.assertFalse(qr._pause_1h_action.isEnabled())
+                self.assertFalse(qr._pause_tomorrow_action.isEnabled())
+                self.assertTrue(qr._resume_action.isEnabled())
+                self.assertIn("paused", qr.tray_icon.tooltip.lower())
+                for offset in (timedelta(minutes=10), timedelta(minutes=30)):
+                    qr._check_due(catch_up=False, now=t0 + offset)
+                    qr._check_due(catch_up=True, now=t0 + offset)
+                    self.qapp.processEvents()
+                    self.assertIsNone(qr.due_window)
+                self.assertEqual(
+                    [int(r["id"]) for r in store.all_pending()], [rid]
+                )
+                self.assertEqual(store.get(rid)["status"], "pending")
+                self.assertEqual(store.due_pending(t0 + timedelta(minutes=30))[0]["id"], rid)
+
+                # Expiry triggers one catch-up pass; overdue reminder appears once.
+                qr._check_due(catch_up=False, now=until)
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.due_window)
+                self.assertEqual(qr.displayed_due_ids, {rid})
+                self.assertIsNone(store.get_paused_until())
+                self.assertTrue(qr._pause_1h_action.isEnabled())
+                self.assertFalse(qr._resume_action.isEnabled())
+                qr._check_due(catch_up=False, now=until + timedelta(seconds=2))
+                self.qapp.processEvents()
+                self.assertEqual(qr.displayed_due_ids, {rid})
+                self.assertEqual(len(store.due_for_alert(until + timedelta(seconds=3))), 0)
+
+                # Dismissing acknowledges (no spam), then pause until tomorrow 9 AM.
+                qr._user_dismiss_due_popup()
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+                tomorrow_until = qr.pause_until_tomorrow(now=t0 + timedelta(hours=2))
+                self.assertEqual(tomorrow_until, datetime(2026, 1, 16, 9, 0, 0))
+                self.assertEqual(store.get_paused_until(), tomorrow_until)
+                qr._check_due(catch_up=False, now=t0 + timedelta(hours=2, minutes=5))
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+
+                # Resume clears pause and runs a single catch-up pass (even though acknowledged).
+                qr.resume_reminders(now=t0 + timedelta(hours=2, minutes=10))
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.due_window)
+                self.assertEqual(qr.displayed_due_ids, {rid})
+                self.assertIsNone(store.get_paused_until())
+                self.assertTrue(qr._pause_1h_action.isEnabled())
+                self.assertFalse(qr._resume_action.isEnabled())
+                qr._check_due(catch_up=False, now=t0 + timedelta(hours=2, minutes=11))
+                self.qapp.processEvents()
+                self.assertEqual(qr.displayed_due_ids, {rid})
+                self.assertEqual(
+                    len(store.due_for_alert(t0 + timedelta(hours=2, minutes=12))), 0
+                )
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

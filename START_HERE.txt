@@ -39,6 +39,8 @@ Editing an entry's schedule also rejects past times; changing only the text of a
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
+Right-click the tray icon to pause reminders for 1 hour or until tomorrow at 9:00 AM, then resume when ready;
+pausing survives restarts and resume/expiry catches up missed reminders once without duplicates.
 Pending entries in the one list are grouped under subtle headers (Overdue, Today, Tomorrow, Upcoming, No date);
 empty groups are hidden, and Recently completed stays as its own section.
 Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.

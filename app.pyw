@@ -30,6 +30,7 @@ from core import (  # noqa: E402
     ParsedEntry,
     RecurrenceRule,
     ReminderStore,
+    add_elapsed_local,
     classify_due_bucket,
     format_due_datetime,
     log_error,
@@ -1610,6 +1611,9 @@ class QuickRemindApp(QObject):
 
         self.tray_icon: Optional[QSystemTrayIcon] = None
         self._tray_menu: Optional[QMenu] = None
+        self._pause_1h_action: Optional[QAction] = None
+        self._pause_tomorrow_action: Optional[QAction] = None
+        self._resume_action: Optional[QAction] = None
         self._last_tray_overdue: Optional[bool] = None
 
         self._poll_timer = QTimer(self)
@@ -1805,7 +1809,20 @@ class QuickRemindApp(QObject):
             return
         tray = QSystemTrayIcon(get_app_icon(False), self)
         tray.setToolTip(APP_NAME)
+        menu = self._build_tray_menu()
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self.tray_icon = tray
+        self._last_tray_overdue = len(self.store.due_pending()) > 0
+        if self._last_tray_overdue:
+            tray.setIcon(get_app_icon(True))
+        self._refresh_tray_state()
+
+    def _build_tray_menu(self) -> QMenu:
         menu = QMenu()
+        self._tray_menu = menu
         open_action = QAction("Open Reminders", menu)
         open_action.triggered.connect(self.show_list_window)
         menu.addAction(open_action)
@@ -1815,19 +1832,25 @@ class QuickRemindApp(QObject):
         capture_action.triggered.connect(self.show_capture)
         menu.addAction(capture_action)
         menu.addSeparator()
+
+        self._pause_1h_action = QAction("Pause reminders for 1 hour", menu)
+        self._pause_1h_action.triggered.connect(lambda _checked=False: self.pause_reminders_for_one_hour())
+        menu.addAction(self._pause_1h_action)
+
+        self._pause_tomorrow_action = QAction("Pause until tomorrow (9:00 AM)", menu)
+        self._pause_tomorrow_action.triggered.connect(lambda _checked=False: self.pause_until_tomorrow())
+        menu.addAction(self._pause_tomorrow_action)
+
+        self._resume_action = QAction("Resume reminders", menu)
+        self._resume_action.triggered.connect(lambda _checked=False: self.resume_reminders())
+        menu.addAction(self._resume_action)
+        menu.addSeparator()
+
         exit_action = QAction("Exit QuickRemind", menu)
         exit_action.triggered.connect(self.exit_app)
         menu.addAction(exit_action)
-
-        tray.setContextMenu(menu)
-        tray.activated.connect(self._on_tray_activated)
-        tray.show()
-        self.tray_icon = tray
-        self._tray_menu = menu
-        self._last_tray_overdue = len(self.store.due_pending()) > 0
-        if self._last_tray_overdue:
-            tray.setIcon(get_app_icon(True))
         self._refresh_tray_state()
+        return menu
 
     def _on_tray_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -1835,17 +1858,53 @@ class QuickRemindApp(QObject):
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.show_list_window()
 
-    def _refresh_tray_state(self) -> None:
-        if self.tray_icon is None:
-            return
+    def pause_reminders_for_one_hour(self, now: Optional[datetime] = None) -> datetime:
+        now_dt = now or datetime.now()
+        until = add_elapsed_local(now_dt, timedelta(hours=1)).replace(microsecond=0)
+        return self._pause_reminders_until(until, now_dt)
+
+    def pause_until_tomorrow(self, now: Optional[datetime] = None) -> datetime:
+        now_dt = now or datetime.now()
+        until = datetime.combine(now_dt.date() + timedelta(days=1), DEFAULT_REMINDER_TIME)
+        return self._pause_reminders_until(until, now_dt)
+
+    def _pause_reminders_until(self, until: datetime, now_dt: datetime) -> datetime:
+        self.store.set_paused_until(until)
+        self._destroy_due_window()
+        self._refresh_tray_state(now_dt)
+        return until
+
+    def resume_reminders(self, now: Optional[datetime] = None) -> None:
+        now_dt = now or datetime.now()
+        self.store.set_paused_until(None)
+        self._refresh_tray_state(now_dt)
+        # Catch up all reminders missed while paused in one pass.
+        self._check_due(catch_up=True, now=now_dt)
+
+    def _refresh_tray_state(self, now: Optional[datetime] = None) -> None:
+        now_dt = now or datetime.now()
         try:
-            overdue_count = len(self.store.due_pending(datetime.now()))
+            paused_until = self.store.get_paused_until()
+            is_paused = paused_until is not None and paused_until > now_dt
+            if self._pause_1h_action is not None:
+                self._pause_1h_action.setEnabled(not is_paused)
+            if self._pause_tomorrow_action is not None:
+                self._pause_tomorrow_action.setEnabled(not is_paused)
+            if self._resume_action is not None:
+                self._resume_action.setEnabled(is_paused)
+            overdue_count = len(self.store.due_pending(now_dt))
             pending_count = len(self.store.all_pending())
+            if self.tray_icon is None:
+                return
             has_overdue = overdue_count > 0
             if has_overdue != self._last_tray_overdue:
                 self._last_tray_overdue = has_overdue
                 self.tray_icon.setIcon(get_app_icon(has_overdue))
-            if overdue_count > 0:
+            if is_paused and paused_until is not None:
+                self.tray_icon.setToolTip(
+                    f"{APP_NAME}: paused until {format_due_detail(paused_until, now=now_dt)}"
+                )
+            elif overdue_count > 0:
                 self.tray_icon.setToolTip(f"{APP_NAME}: {overdue_count} due")
             elif pending_count > 0:
                 self.tray_icon.setToolTip(f"{APP_NAME}: {pending_count} in list")
@@ -1882,15 +1941,23 @@ class QuickRemindApp(QObject):
         except Exception as exc:
             log_error(f"Daily backup failed: {exc}")
 
-    def _check_due(self, catch_up: bool = False) -> None:
+    def _check_due(self, catch_up: bool = False, now: Optional[datetime] = None) -> None:
         if self._shutting_down:
             return
         try:
-            now = datetime.now()
-            rows = self.store.due_for_alert(now, catch_up=catch_up)
+            now_dt = now or datetime.now()
+            paused_until = self.store.get_paused_until()
+            if paused_until is not None:
+                if paused_until > now_dt:
+                    self._refresh_tray_state(now_dt)
+                    return
+                # Pause expired: clear it and run exactly one catch-up pass.
+                self.store.set_paused_until(None)
+                catch_up = True
+            rows = self.store.due_for_alert(now_dt, catch_up=catch_up)
             if rows:
-                self.present_due_reminders(rows)
-            self._refresh_tray_state()
+                self.present_due_reminders(rows, now=now_dt)
+            self._refresh_tray_state(now_dt)
         except Exception as exc:
             log_error(f"Due scan failed: {exc}\n{traceback.format_exc()}")
 
@@ -2025,7 +2092,7 @@ class QuickRemindApp(QObject):
 
     # --- 2. Due Reminder Notification Popup & Rescheduling ---
 
-    def present_due_reminders(self, new_rows: list) -> None:
+    def present_due_reminders(self, new_rows: list, now: Optional[datetime] = None) -> None:
         new_by_id = {int(r["id"]): r for r in new_rows}
         # Only merge newly due rows with the IDs already open in the popup. Do not pull in
         # other overdue reminders the user already dismissed; catch_up=True already includes
@@ -2033,7 +2100,7 @@ class QuickRemindApp(QObject):
         wanted_ids = set(self.displayed_due_ids) | set(new_by_id)
         overdue_by_id = {
             int(r["id"]): r
-            for r in self.store.due_pending(datetime.now())
+            for r in self.store.due_pending(now or datetime.now())
             if int(r["id"]) in wanted_ids
         }
         for rid, row in new_by_id.items():
