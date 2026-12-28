@@ -7,6 +7,7 @@ reminders after laptop sleep or restart.
 from __future__ import annotations
 
 import ctypes
+import json
 import sys
 import threading
 import time as time_mod
@@ -45,6 +46,7 @@ try:
         QEvent,
         QPoint,
         QPointF,
+        QRect,
         QRectF,
         Qt,
         QTimer,
@@ -1554,14 +1556,145 @@ class ListCard(QFrame):
         super().keyPressEvent(event)
 
 
+LIST_WINDOW_DEFAULT_WIDTH = 780
+LIST_WINDOW_DEFAULT_HEIGHT = 620
+LIST_WINDOW_MIN_WIDTH = 700
+LIST_WINDOW_MIN_HEIGHT = 540
+LIST_WINDOW_STATE_FILENAME = "list_window_state.json"
+
+
+def _centered_list_window_rect(screen_rect: QRect) -> QRect:
+    width = LIST_WINDOW_DEFAULT_WIDTH
+    height = LIST_WINDOW_DEFAULT_HEIGHT
+    x = screen_rect.x() + max(0, (screen_rect.width() - width) // 2)
+    y = screen_rect.y() + max(0, (screen_rect.height() - height) // 2)
+    return QRect(x, y, width, height)
+
+
+def save_list_window_geometry(path: Path, rect: QRect) -> None:
+    """Persist the list window rect as small JSON; failures are logged, never fatal."""
+    try:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "x": int(rect.x()),
+            "y": int(rect.y()),
+            "width": int(rect.width()),
+            "height": int(rect.height()),
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception as exc:
+        log_error(f"Could not save list window geometry: {exc}")
+
+
+def load_list_window_geometry(path: Path) -> Optional[QRect]:
+    """Read a previously persisted list window rect; missing/corrupt state returns None."""
+    try:
+        path = Path(path)
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        x = int(data["x"])
+        y = int(data["y"])
+        width = int(data["width"])
+        height = int(data["height"])
+    except Exception:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return QRect(x, y, width, height)
+
+
+def _current_screen_geometries() -> list[QRect]:
+    rects = [screen.availableGeometry() for screen in QGuiApplication.screens()]
+    rects = [rect for rect in rects if not rect.isEmpty()]
+    if not rects:
+        primary = QGuiApplication.primaryScreen()
+        if primary is not None:
+            rects = [primary.availableGeometry()]
+    return rects
+
+
+def clamp_list_window_geometry(rect: Optional[QRect], screens: Optional[list[QRect]] = None) -> QRect:
+    """Keep a restored rect on a current screen, or fall back to 780x620 centered."""
+    screen_rects = list(screens) if screens is not None else _current_screen_geometries()
+    screen_rects = [r for r in screen_rects if r.isValid() and not r.isEmpty()]
+    if not screen_rects:
+        return QRect(0, 0, LIST_WINDOW_DEFAULT_WIDTH, LIST_WINDOW_DEFAULT_HEIGHT)
+    primary = screen_rects[0]
+    if rect is None or rect.width() <= 0 or rect.height() <= 0:
+        return _centered_list_window_rect(primary)
+
+    best_screen: Optional[QRect] = None
+    best_area = 0
+    for screen_rect in screen_rects:
+        overlap = rect.intersected(screen_rect)
+        area = overlap.width() * overlap.height() if not overlap.isEmpty() else 0
+        if area > best_area:
+            best_area = area
+            best_screen = screen_rect
+    if best_screen is None:
+        return _centered_list_window_rect(primary)
+
+    screen_w = max(1, best_screen.width())
+    screen_h = max(1, best_screen.height())
+    width = min(max(int(rect.width()), LIST_WINDOW_MIN_WIDTH), screen_w)
+    height = min(max(int(rect.height()), LIST_WINDOW_MIN_HEIGHT), screen_h)
+    x = min(max(int(rect.x()), best_screen.x()), best_screen.x() + screen_w - width)
+    y = min(max(int(rect.y()), best_screen.y()), best_screen.y() + screen_h - height)
+    return QRect(x, y, width, height)
+
+
+def restore_list_window_geometry(path: Path, screens: Optional[list[QRect]] = None) -> QRect:
+    """Load + validate saved list window geometry; first run gets the centered 780x620 default."""
+    saved = load_list_window_geometry(path)
+    return clamp_list_window_geometry(saved, screens)
+
+
 class MainListWindow(QMainWindow):
     """Main single-list window; closing hides it to tray unless shutting down."""
 
-    def __init__(self, allow_close_callback: Callable[[], bool]):
+    def __init__(
+        self,
+        allow_close_callback: Callable[[], bool],
+        on_geometry_changed: Optional[Callable[[QRect], None]] = None,
+    ):
         super().__init__(None)
         self._allow_close = allow_close_callback
+        self._on_geometry_changed = on_geometry_changed
+        self._geometry_save_timer = QTimer(self)
+        self._geometry_save_timer.setSingleShot(True)
+        self._geometry_save_timer.setInterval(250)
+        self._geometry_save_timer.timeout.connect(self._persist_geometry_now)
+
+    def _current_persisted_geometry(self) -> QRect:
+        if self.isMaximized() or self.isMinimized():
+            return self.normalGeometry()
+        return self.geometry()
+
+    def _schedule_geometry_save(self) -> None:
+        if self._on_geometry_changed is not None:
+            self._geometry_save_timer.start()
+
+    def _persist_geometry_now(self) -> None:
+        self._geometry_save_timer.stop()
+        if self._on_geometry_changed is None:
+            return
+        try:
+            self._on_geometry_changed(self._current_persisted_geometry())
+        except Exception as exc:
+            log_error(f"Could not persist list window geometry: {exc}")
+
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        self._schedule_geometry_save()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._schedule_geometry_save()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._persist_geometry_now()
         if self._allow_close():
             event.accept()
         else:
@@ -1578,9 +1711,18 @@ class QuickRemindApp(QObject):
 
     native_event = Signal(str)
 
-    def __init__(self, store: Optional[ReminderStore] = None, start_services: bool = True):
+    def __init__(
+        self,
+        store: Optional[ReminderStore] = None,
+        start_services: bool = True,
+        list_window_state_path: Optional[Path] = None,
+    ):
         super().__init__()
         self.store = store or ReminderStore(DB_PATH)
+        if list_window_state_path is not None:
+            self.list_window_state_path = Path(list_window_state_path)
+        else:
+            self.list_window_state_path = Path(self.store.path).parent / LIST_WINDOW_STATE_FILENAME
         self.is_first_run = bool(getattr(self.store, "is_new_database", False))
         self.theme = detect_system_theme()
         self._theme_applied = False
@@ -2358,12 +2500,15 @@ class QuickRemindApp(QObject):
         self.show_list_window()
 
     def _build_list_window(self) -> None:
-        win = MainListWindow(lambda: self._shutting_down)
+        win = MainListWindow(
+            lambda: self._shutting_down,
+            on_geometry_changed=lambda rect: save_list_window_geometry(self.list_window_state_path, rect),
+        )
         self.list_window = win
         win.setWindowTitle(APP_NAME)
         win.setWindowIcon(get_app_icon(False))
-        win.setMinimumSize(700, 540)
-        win.resize(780, 620)
+        win.setMinimumSize(LIST_WINDOW_MIN_WIDTH, LIST_WINDOW_MIN_HEIGHT)
+        win.setGeometry(restore_list_window_geometry(self.list_window_state_path))
         win.setObjectName("pageRoot")
 
         central = QWidget(win)

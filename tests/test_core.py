@@ -1121,6 +1121,77 @@ class OverdueDurationFormattingTests(unittest.TestCase):
         self.assertEqual(self._format(days=3, hours=4, minutes=15), "3d 4h")
 
 
+class ListWindowGeometryTests(unittest.TestCase):
+    def test_save_and_load_roundtrip_and_invalid_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "list_window_state.json"
+            self.assertIsNone(app.load_list_window_geometry(path))
+            rect = app.QRect(120, 80, 900, 680)
+            app.save_list_window_geometry(path, rect)
+            self.assertEqual(app.load_list_window_geometry(path).getRect(), rect.getRect())
+            path.write_text("{not json", encoding="utf-8")
+            self.assertIsNone(app.load_list_window_geometry(path))
+            path.write_text('{"x": 0, "y": 0, "width": 0, "height": 500}', encoding="utf-8")
+            self.assertIsNone(app.load_list_window_geometry(path))
+
+    def test_clamp_falls_back_to_default_centered_when_offscreen_or_missing(self) -> None:
+        screen = app.QRect(0, 0, 1920, 1040)
+        expected = app.QRect(570, 210, 780, 620)
+        self.assertEqual(app.clamp_list_window_geometry(None, [screen]).getRect(), expected.getRect())
+        offscreen = app.QRect(5000, 5000, 900, 700)
+        self.assertEqual(app.clamp_list_window_geometry(offscreen, [screen]).getRect(), expected.getRect())
+        self.assertEqual(app.clamp_list_window_geometry(app.QRect(0, 0, 0, 0), [screen]).getRect(), expected.getRect())
+        # Multi-monitor secondary screen fallback centers on the primary (first) screen.
+        secondary = app.QRect(1920, 0, 1280, 1024)
+        self.assertEqual(
+            app.clamp_list_window_geometry(app.QRect(-3000, 3000, 780, 620), [screen, secondary]).getRect(),
+            expected.getRect(),
+        )
+
+    def test_clamp_keeps_window_on_screen_and_handles_edges(self) -> None:
+        screen = app.QRect(0, 0, 1920, 1040)
+        # Partially off top-left clamps to origin while keeping size.
+        self.assertEqual(
+            app.clamp_list_window_geometry(app.QRect(-100, -80, 1000, 700), [screen]).getRect(),
+            app.QRect(0, 0, 1000, 700).getRect(),
+        )
+        # Overflowing bottom-right pulls back fully inside the screen.
+        self.assertEqual(
+            app.clamp_list_window_geometry(app.QRect(1900, 1000, 900, 600), [screen]).getRect(),
+            app.QRect(1020, 440, 900, 600).getRect(),
+        )
+        # Oversized window shrinks to available screen size.
+        self.assertEqual(
+            app.clamp_list_window_geometry(app.QRect(10, 10, 3000, 2000), [screen]).getRect(),
+            app.QRect(0, 0, 1920, 1040).getRect(),
+        )
+        # A window on the secondary monitor stays on that monitor.
+        secondary = app.QRect(1920, 0, 1280, 1024)
+        self.assertEqual(
+            app.clamp_list_window_geometry(app.QRect(2100, 100, 800, 600), [screen, secondary]).getRect(),
+            app.QRect(2100, 100, 800, 600).getRect(),
+        )
+
+    def test_restore_uses_default_on_first_run_and_clamps_saved_state(self) -> None:
+        screen = app.QRect(0, 0, 1920, 1040)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "list_window_state.json"
+            self.assertEqual(
+                app.restore_list_window_geometry(path, [screen]).getRect(),
+                app.QRect(570, 210, 780, 620).getRect(),
+            )
+            app.save_list_window_geometry(path, app.QRect(4000, 4000, 900, 700))
+            self.assertEqual(
+                app.restore_list_window_geometry(path, [screen]).getRect(),
+                app.QRect(570, 210, 780, 620).getRect(),
+            )
+            app.save_list_window_geometry(path, app.QRect(300, 200, 900, 700))
+            self.assertEqual(
+                app.restore_list_window_geometry(path, [screen]).getRect(),
+                app.QRect(300, 200, 900, 700).getRect(),
+            )
+
+
 class QtUiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -2149,6 +2220,58 @@ class QtUiSmokeTests(unittest.TestCase):
         self.assertEqual(list(api.user32.PostThreadMessageW.argtypes), [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM])
         # Zero/None handles must be handled safely without raising
         app.force_foreground_hwnd(0)
+
+    def test_list_window_geometry_persists_on_close_and_restores(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "list_window_state.json"
+            store = core.ReminderStore(Path(temp) / "geom.sqlite3")
+            qr = app.QuickRemindApp(store=store, start_services=False, list_window_state_path=state_path)
+            qr2 = None
+            try:
+                screens = app._current_screen_geometries()
+                self.assertTrue(screens)
+                primary = screens[0]
+                qr.show_list_window()
+                self.qapp.processEvents()
+                win = qr.list_window
+                self.assertIsNotNone(win)
+                # First run keeps the 780x620 default, centered on the current screen.
+                expected_default = app.clamp_list_window_geometry(None, screens)
+                self.assertEqual((win.width(), win.height()), (780, 620))
+                self.assertEqual(
+                    (win.geometry().x(), win.geometry().y()),
+                    (expected_default.x(), expected_default.y()),
+                )
+
+                new_rect = app.QRect(
+                    primary.x() + 22,
+                    primary.y() + 18,
+                    min(744, max(700, primary.width() - 44)),
+                    min(580, max(540, primary.height() - 36)),
+                )
+                win.setGeometry(new_rect)
+                self.qapp.processEvents()
+                win.close()
+                self.qapp.processEvents()
+                saved = app.load_list_window_geometry(state_path)
+                self.assertIsNotNone(saved)
+                self.assertEqual(saved.getRect(), new_rect.getRect())
+
+                qr.shutdown()
+                self.qapp.processEvents()
+                store2 = core.ReminderStore(Path(temp) / "geom2.sqlite3")
+                qr2 = app.QuickRemindApp(store=store2, start_services=False, list_window_state_path=state_path)
+                qr2.show_list_window()
+                self.qapp.processEvents()
+                win2 = qr2.list_window
+                self.assertIsNotNone(win2)
+                expected_restored = app.clamp_list_window_geometry(saved, screens)
+                self.assertEqual(win2.geometry().getRect(), expected_restored.getRect())
+            finally:
+                if qr2 is not None:
+                    qr2.shutdown()
+                qr.shutdown()
+                self.qapp.processEvents()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 message loop test")
     def test_win32_message_host_power_resume_and_ipc(self) -> None:

@@ -51,6 +51,7 @@ Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 Focus a list card and press Delete (or click Delete) to remove that entry immediately; an Undo toast stays for about 6 seconds to restore it.
 After adding an entry in the list, focus stays in the quick-add bar for the next one.
+The list window remembers its size and position across launches; if that position is off-screen it resets/clamps safely to the current display.
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).
 To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).
