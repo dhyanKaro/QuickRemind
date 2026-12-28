@@ -12,7 +12,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 - **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`.
 - **Local natural-language date & recurrence parsing**: Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
-  - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`
+  - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`, `Call mom in an hour and a half`, `Call mom 2 hours from now`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`
   - *Times:* `Tomorrow at 9am`, `Friday at 3:30pm`, `Next Tuesday evening`, `Tonight`, `Tomorrow at noon`
   - *Recurring:* `Every day`, `Every week`, `Weekly`, `Every Sunday`, `Every Monday at 10am`, `Every month`, `Every year`

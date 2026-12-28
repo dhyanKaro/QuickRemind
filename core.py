@@ -134,6 +134,21 @@ RELATIVE_HALF_HOUR_RE = re.compile(
     r"\b(?:in|after)\s+(?:half\s+an\s+hour|an?\s+half\s+hour)\b",
     re.IGNORECASE,
 )
+# "in an hour and a half" / "after two hours and a half" / "an hour and a half from now".
+# At least one anchor (in/after prefix or "from now" suffix) is required so ordinary
+# sentences like "The film ran an hour and a half" are never treated as reminders.
+RELATIVE_AND_HALF_RE = re.compile(
+    r"\b(?:(?P<pre>in|after)\s+)?(?P<num>\d+|[a-z]+)\s+"
+    r"(?P<unit>hours?|hrs?)\s+and\s+a\s+half(?:\s+(?P<suf>from\s+now))?\b",
+    re.IGNORECASE,
+)
+# "2 hours from now" / "in 3 days from now" (same unit semantics as "in"/"after").
+RELATIVE_FROM_NOW_RE = re.compile(
+    r"\b(?:(?:in|after)\s+)?(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s+"
+    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)"
+    r"\s+from\s+now\b",
+    re.IGNORECASE,
+)
 MONTH_NAME_PAT = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
@@ -694,6 +709,43 @@ def _future_weekday(now: datetime, weekday: int, modifier: Optional[str], target
     return now.date() + timedelta(days=delta)
 
 
+def _relative_due(
+    now: datetime, amount: int, unit: str, eff_time: time, tz: Optional[tzinfo]
+) -> tuple[datetime, date]:
+    """Resolve a relative offset: sub-day units are real elapsed time, longer units are calendar math."""
+    unit = unit.lower()
+    if unit.startswith("second"):
+        due = add_elapsed_local(now, timedelta(seconds=amount), tz=tz)
+        return due, due.date()
+    if unit.startswith(("minute", "min")):
+        due = add_elapsed_local(now, timedelta(minutes=amount), tz=tz)
+        return due, due.date()
+    if unit.startswith(("hour", "hr")):
+        due = add_elapsed_local(now, timedelta(hours=amount), tz=tz)
+        return due, due.date()
+    if unit.startswith("day"):
+        d = now.date() + timedelta(days=amount)
+    elif unit.startswith("week"):
+        d = now.date() + timedelta(weeks=amount)
+    elif unit.startswith("month"):
+        d = add_months(now.date(), amount)
+    else:
+        d = add_months(now.date(), amount * 12)
+    return datetime.combine(d, eff_time), d
+
+
+def _is_subday_relative(text: str) -> bool:
+    """True when text contains a relative phrase whose due time is elapsed sub-day time."""
+    m = RELATIVE_AND_HALF_RE.search(text)
+    if m and (m.group("pre") or m.group("suf")):
+        return True
+    for pattern in (RELATIVE_FROM_NOW_RE, RELATIVE_RE):
+        m = pattern.search(text)
+        if m and m.group("unit").lower().startswith(("sec", "min", "hour", "hr")):
+            return True
+    return bool(RELATIVE_HALF_HOUR_RE.search(text))
+
+
 def _extract_date(
     text: str,
     now: datetime,
@@ -711,33 +763,32 @@ def _extract_date(
         due = add_elapsed_local(now, timedelta(minutes=30), tz=tz)
         return due, due.date()
 
-    # 2. Relative offsets: "in 10 minutes", "in 2 hours", "in 3 days", "after two weeks", "in 6 months"
+    # 2. "in an hour and a half" (elapsed time, e.g. 90 minutes)
+    m = RELATIVE_AND_HALF_RE.search(text)
+    if m and (m.group("pre") or m.group("suf")) and not _overlaps(spans, *m.span()):
+        amount = parse_number(m.group("num"))
+        if amount is not None and amount > 0:
+            _mask_span(spans, *m.span())
+            due = add_elapsed_local(now, timedelta(hours=amount, minutes=30), tz=tz)
+            return due, due.date()
+
+    # 3. "2 hours from now" / "in 3 days from now"
+    m = RELATIVE_FROM_NOW_RE.search(text)
+    if m and not _overlaps(spans, *m.span()):
+        amount = parse_number(m.group("num"))
+        if amount is not None and amount > 0:
+            _mask_span(spans, *m.span())
+            return _relative_due(now, amount, m.group("unit"), eff_time, tz)
+
+    # 4. Relative offsets: "in 10 minutes", "in 2 hours", "in 3 days", "after two weeks", "in 6 months"
     m = RELATIVE_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         amount = parse_number(m.group("num"))
         if amount is not None and amount > 0:
-            unit = m.group("unit").lower()
             _mask_span(spans, *m.span())
-            if unit.startswith("second"):
-                due = add_elapsed_local(now, timedelta(seconds=amount), tz=tz)
-                return due, due.date()
-            if unit.startswith(("minute", "min")):
-                due = add_elapsed_local(now, timedelta(minutes=amount), tz=tz)
-                return due, due.date()
-            if unit.startswith(("hour", "hr")):
-                due = add_elapsed_local(now, timedelta(hours=amount), tz=tz)
-                return due, due.date()
-            if unit.startswith("day"):
-                d = now.date() + timedelta(days=amount)
-            elif unit.startswith("week"):
-                d = now.date() + timedelta(weeks=amount)
-            elif unit.startswith("month"):
-                d = add_months(now.date(), amount)
-            else:
-                d = add_months(now.date(), amount * 12)
-            return datetime.combine(d, eff_time), d
+            return _relative_due(now, amount, m.group("unit"), eff_time, tz)
 
-    # 3. Simple day words: "day after tomorrow", "tomorrow", "tonight", "today"
+    # 5. Simple day words: "day after tomorrow", "tomorrow", "tonight", "today"
     m = re.search(r"\b(?:the\s+)?day\s+after\s+tomorrow\b", text, re.IGNORECASE)
     if m and not _overlaps(spans, *m.span()):
         _mask_span(spans, *m.span())
@@ -772,7 +823,7 @@ def _extract_date(
             return default_today, d
         return add_elapsed_local(now, timedelta(hours=1), tz=tz).replace(second=0, microsecond=0), d
 
-    # 4. ISO date: 2027-01-12
+    # 6. ISO date: 2027-01-12
     m = ISO_DATE_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         d_opt = safe_date(int(m.group("year")), int(m.group("month")), int(m.group("day")))
@@ -780,7 +831,7 @@ def _extract_date(
             _mask_span(spans, *m.span())
             return datetime.combine(d_opt, eff_time), d_opt
 
-    # 5. Slash date: 12/03/2027 or 12/03 (MM/DD/YYYY or MM/DD)
+    # 7. Slash date: 12/03/2027 or 12/03 (MM/DD/YYYY or MM/DD)
     m = SLASH_DATE_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         month_num = int(m.group("month"))
@@ -799,7 +850,7 @@ def _extract_date(
             _mask_span(spans, *m.span())
             return datetime.combine(d_opt, eff_time), d_opt
 
-    # 6. Named calendar dates: "December 3rd", "December 3rd, 2027", "3rd of December"
+    # 8. Named calendar dates: "December 3rd", "December 3rd, 2027", "3rd of December"
     for pattern in (MONTH_DAY_RE, DAY_MONTH_RE):
         m = pattern.search(text)
         if m and not _overlaps(spans, *m.span()):
@@ -823,7 +874,7 @@ def _extract_date(
                     _mask_span(spans, *m.span())
                     return datetime.combine(d_opt, eff_time), d_opt
 
-    # 7. Next week / month / year
+    # 9. Next week / month / year
     m = re.search(r"\bnext\s+(?P<period>week|month|year)\b", text, re.IGNORECASE)
     if m and not _overlaps(spans, *m.span()):
         period = m.group("period").lower()
@@ -836,7 +887,7 @@ def _extract_date(
             d = date(now.year + 1, 1, 1)
         return datetime.combine(d, eff_time), d
 
-    # 8. Weekdays: "Friday", "this Tuesday", "next Monday"
+    # 10. Weekdays: "Friday", "this Tuesday", "next Monday"
     m = WEEKDAY_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
         # Guard against "Sun" inside capitalized expressions if unlikely, though \b handles words;
@@ -1036,13 +1087,8 @@ def parse_date_input(
         # unless the input actually contained a time or relative minutes/hours.
         temp_spans: list[tuple[int, int]] = []
         ext_time, _ = _extract_time(cleaned, temp_spans)
-        is_subday_rel = bool(
-            RELATIVE_HALF_HOUR_RE.search(cleaned)
-            or (
-                RELATIVE_RE.search(cleaned)
-                and RELATIVE_RE.search(cleaned).group("unit").lower().startswith(("sec", "min", "hour", "hr"))  # type: ignore[union-attr]
-            )
-            or re.search(r"\btonight\b", cleaned, re.IGNORECASE)
+        is_subday_rel = _is_subday_relative(cleaned) or bool(
+            re.search(r"\btonight\b", cleaned, re.IGNORECASE)
         )
         if ext_time is None and not is_subday_rel and fallback_time is not None:
             return datetime.combine(parsed.due_at.date(), fallback_time)

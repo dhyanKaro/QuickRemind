@@ -96,6 +96,55 @@ class NaturalDateParsingTests(unittest.TestCase):
         self.assertEqual(entry.title, "Book the trip")
         self.assertEqual(entry.due_at, datetime(2027, 1, 1, 9, 0, 0))
 
+    def test_hour_and_a_half_uses_elapsed_time(self) -> None:
+        e1 = core.parse_entry("Call mom in an hour and a half", self.now)
+        self.assertEqual(e1.title, "Call mom")
+        self.assertEqual(e1.due_at, datetime(2026, 12, 27, 17, 30, 0))
+
+        e2 = core.parse_entry("Take pill an hour and a half from now", self.now)
+        self.assertEqual(e2.title, "Take pill")
+        self.assertEqual(e2.due_at, datetime(2026, 12, 27, 17, 30, 0))
+
+        e3 = core.parse_entry("Water plants after two hours and a half", self.now)
+        self.assertEqual(e3.title, "Water plants")
+        self.assertEqual(e3.due_at, datetime(2026, 12, 27, 18, 30, 0))
+
+    def test_relative_duration_from_now(self) -> None:
+        e1 = core.parse_entry("Call mom 2 hours from now", self.now)
+        self.assertEqual(e1.title, "Call mom")
+        self.assertEqual(e1.due_at, datetime(2026, 12, 27, 18, 0, 0))
+
+        e2 = core.parse_entry("Check oven in 2 hours from now", self.now)
+        self.assertEqual(e2.title, "Check oven")
+        self.assertEqual(e2.due_at, datetime(2026, 12, 27, 18, 0, 0))
+
+        # Longer units keep the same calendar-day semantics as "in 3 days".
+        e3 = core.parse_entry("Pay rent 3 days from now", self.now)
+        self.assertEqual(e3.title, "Pay rent")
+        self.assertEqual(e3.due_at, datetime(2026, 12, 30, 9, 0, 0))
+
+    def test_unanchored_duration_phrases_stay_undated(self) -> None:
+        entry = core.parse_entry("The film ran an hour and a half", self.now)
+        self.assertEqual(entry.title, "The film ran an hour and a half")
+        self.assertIsNone(entry.due_at)
+        self.assertEqual(entry.matched_spans, ())
+
+    def test_dialog_input_keeps_relative_subday_times(self) -> None:
+        # Choose Date / reschedule must not overwrite an elapsed relative time with the old due time.
+        self.assertEqual(
+            core.parse_date_input("in an hour and a half", now=self.now, fallback_time=time(9, 0)),
+            datetime(2026, 12, 27, 17, 30, 0),
+        )
+        self.assertEqual(
+            core.parse_date_input("2 hours from now", now=self.now, fallback_time=time(9, 0)),
+            datetime(2026, 12, 27, 18, 0, 0),
+        )
+        # Calendar-day phrases still keep the fallback time.
+        self.assertEqual(
+            core.parse_date_input("in 3 days", now=self.now, fallback_time=time(9, 0)),
+            datetime(2026, 12, 30, 9, 0, 0),
+        )
+
     # --- Calendar Dates ---
 
     def test_month_day_rolls_to_next_future_occurrence(self) -> None:
@@ -193,6 +242,8 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("  Book trip next Friday  ", ["next Friday"]),
             ("Submit form 2027-01-12 at 3:30pm", ["2027-01-12", "at 3:30pm"]),
             ("Call mom at 6pm", ["at 6pm"]),
+            ("Call mom in an hour and a half", ["in an hour and a half"]),
+            ("Call mom 2 hours from now", ["2 hours from now"]),
             ("Just a plain note", []),
         ]
         for text, expected in cases:
@@ -650,6 +701,23 @@ class LocalTimeAndDstTests(unittest.TestCase):
         self.assertEqual(entry.due_at, datetime(2026, 3, 8, 3, 30, 0))
         assert entry.due_at is not None
         self.assertIsNone(entry.due_at.tzinfo)
+
+    @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
+    def test_new_relative_phrases_use_elapsed_time_across_spring_forward(self) -> None:
+        # 2026-03-08 02:00 EST jumps to 03:00 EDT.
+        # 00:30 EST + 90 real minutes = 02:00 EST = 03:00 EDT.
+        half = core.parse_entry(
+            "Check oven in an hour and a half", datetime(2026, 3, 8, 0, 30, 0), tz=EASTERN
+        )
+        self.assertEqual(half.title, "Check oven")
+        self.assertEqual(half.due_at, datetime(2026, 3, 8, 3, 0, 0))
+
+        # 00:30 EST + 2 real hours = 02:30 EST = 03:30 EDT.
+        from_now = core.parse_entry(
+            "Check oven 2 hours from now", datetime(2026, 3, 8, 0, 30, 0), tz=EASTERN
+        )
+        self.assertEqual(from_now.title, "Check oven")
+        self.assertEqual(from_now.due_at, datetime(2026, 3, 8, 3, 30, 0))
 
     @unittest.skipIf(EASTERN is None, "IANA timezone data unavailable")
     def test_relative_hours_use_elapsed_time_across_fall_back(self) -> None:

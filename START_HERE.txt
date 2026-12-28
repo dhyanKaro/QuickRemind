@@ -22,7 +22,8 @@ Date-only entries default to 9:00 AM local time. Entries without a date are save
 with no due date. QuickRemind never fetches quotes or uses AI; it stores exactly the text you type.
 Due times are stored as local wall-clock time (not UTC), so a 9:00 AM reminder stays 9:00 AM in
 your current Windows time zone and recurring reminders keep their local clock time across DST changes.
-Short relative delays such as "in 2 hours" and Snooze 10 Minutes count real elapsed time across DST.
+Short relative delays such as "in 2 hours", "in an hour and a half", and "2 hours from now" (plus Snooze 10
+Minutes) count real elapsed time across DST.
 
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
 QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choose Date actions.
