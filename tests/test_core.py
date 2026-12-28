@@ -302,6 +302,53 @@ class RecurrenceParsingAndLifecycleTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_daily_next_week_pauses_until_next_week_then_resumes_daily(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "daily_next_week.sqlite3")
+            try:
+                # Monday Dec 28, 2026 at 8:00 AM -> first due today at 9:00 AM
+                monday_8am = datetime(2026, 12, 28, 8, 0, 0)
+                parsed = core.parse_entry("Take vitamins every day at 9am", monday_8am)
+                rid = store.add_parsed(parsed, now=monday_8am)
+                self.assertEqual(
+                    datetime.fromisoformat(store.get(rid)["due_at"]),
+                    datetime(2026, 12, 28, 9, 0, 0),
+                )
+
+                # Monday 9:05 AM: popup is showing; user clicks "Next Week".
+                monday_905 = datetime(2026, 12, 28, 9, 5, 0)
+                moved = store.reschedule_preset(rid, "next_week", now=monday_905)
+                self.assertEqual(moved, datetime(2027, 1, 4, 9, 0, 0))
+
+                row = store.get(rid)
+                self.assertEqual(row["status"], "pending")
+                rule = core.RecurrenceRule.from_json(row["recurrence"])
+                self.assertIsNotNone(rule)
+                self.assertEqual(rule.freq, "daily")
+                self.assertEqual(rule.anchor_time, time(9, 0))
+                # Still a single entry: rescheduling never duplicates a recurring reminder.
+                self.assertEqual(
+                    store.conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0], 1
+                )
+
+                # Quiet Tue Dec 29 through Sun Jan 3; fires once on Mon Jan 4.
+                self.assertEqual(store.due_for_alert(datetime(2026, 12, 29, 9, 5, 0)), [])
+                self.assertEqual(store.due_for_alert(datetime(2027, 1, 3, 9, 5, 0)), [])
+                next_monday_905 = datetime(2027, 1, 4, 9, 5, 0)
+                self.assertEqual(
+                    [int(r["id"]) for r in store.due_for_alert(next_monday_905)], [rid]
+                )
+
+                # Done on Mon Jan 4 resumes the daily cadence on Tue Jan 5 at 9:00 AM.
+                next_due = store.complete(rid, now=next_monday_905)
+                self.assertEqual(next_due, datetime(2027, 1, 5, 9, 0, 0))
+                self.assertEqual(store.get(rid)["status"], "pending")
+                self.assertEqual(
+                    store.conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0], 1
+                )
+            finally:
+                store.close()
+
 
 class PersistenceAndRecoveryTests(unittest.TestCase):
     def test_sleep_and_restart_missed_reminder_recovery_and_duplicate_protection(self) -> None:

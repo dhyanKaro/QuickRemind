@@ -26,6 +26,9 @@ Short relative delays such as "in 2 hours" and Snooze 10 Minutes count real elap
 
 When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
 QuickRemind pops up with Done, Tomorrow, Next Week, Snooze 10 Minutes, and Choose Date actions.
+On a recurring reminder, Tomorrow or Next Week moves just that occurrence and keeps the schedule;
+for example, Next Week on a daily reminder pauses it until the same day next week, then the daily
+cadence resumes after you press Done. No duplicate reminders are created.
 Choose Date rejects times that have already passed instead of rescheduling into the past.
 Editing an entry's schedule also rejects past times; changing only the text of an overdue entry still saves.
 Closing a popup never deletes or completes your reminder.
