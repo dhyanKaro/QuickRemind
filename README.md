@@ -27,6 +27,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Pause reminders when you need quiet**: Right-click the tray icon to choose **Pause reminders for 1 hour**, **Pause until tomorrow (9:00 AM)**, or **Resume reminders** (enabled only while paused). The pause end time is persisted in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` so it survives restarts, and the tray tooltip and menu reflect the paused state. While paused, due popups are suppressed and overdue entries stay pending in the list. When the pause expires or you resume, a single catch-up pass shows any missed reminders once without duplicates.
+- **Start with Windows toggle in the tray**: The tray menu's checkable **Start with Windows** action reflects whether the `QuickRemind.lnk` shortcut exists in your Windows Startup folder. Clicking it creates or removes the same shortcut that `install.bat` / `uninstall.bat` manage (`.venv\Scripts\pythonw.exe` with `"<repo>\app.pyw"` and the repo folder as working directory), and the checkmark refreshes every time the tray menu opens. Failures are logged and reported with a tray notification.
 - **Recurring reminders that stay intact**: Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule. **Next Week** on a recurring reminder defers the current occurrence to the same time next week while keeping the rule, with no duplicate entries created: a daily reminder stays quiet until that day next week, fires once, and resumes its daily cadence from there. **Tomorrow** works the same way for a single day. The **Snooze** presets (10 Minutes, 1 Hour, This Evening) also keep the recurring schedule intact and clear any earlier alert state.
 - **Starts quietly in the tray after the first run**: The very first launch opens the reminder list so new users can see where everything lives; every later launch (including Windows startup) starts minimized to the system tray, ready for `Ctrl + Alt + Space` or a click on the tray icon. Passing `--list` or `--capture` still opens that window immediately on any launch.
 - **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
@@ -53,7 +54,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - `run.bat --capture`: opens the floating quick-capture bar.
 
 ### Uninstalling automatic startup
-- Double-click **`uninstall.bat`** to remove the Windows Startup shortcut. Your SQLite database in `%LOCALAPPDATA%\QuickRemind` is preserved.
+- Double-click **`uninstall.bat`** (or uncheck **Start with Windows** in the tray menu) to remove the Windows Startup shortcut. Your SQLite database in `%LOCALAPPDATA%\QuickRemind` is preserved.
 
 ---
 
@@ -68,7 +69,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 | **`Ctrl + N`** (in Reminder List) | Jump to the quick-add bar |
 | **`Delete`** (focused card in Reminder List) | Delete the focused entry immediately (Undo toast for ~6 seconds) |
 | **Left-click Tray Icon** | Toggle the main reminder list open/hidden |
-| **Right-click Tray Icon** | Open list, open Quick Capture, pause reminders (1 hour or until tomorrow 9:00 AM), resume reminders, or exit QuickRemind |
+| **Right-click Tray Icon** | Open list, open Quick Capture, pause reminders (1 hour or until tomorrow 9:00 AM), resume reminders, toggle **Start with Windows**, or exit QuickRemind |
 
 ---
 

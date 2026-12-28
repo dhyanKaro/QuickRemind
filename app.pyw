@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
+import subprocess
 import sys
 import threading
 import time as time_mod
@@ -1651,6 +1653,110 @@ def restore_list_window_geometry(path: Path, screens: Optional[list[QRect]] = No
     return clamp_list_window_geometry(saved, screens)
 
 
+# --- Windows Startup shortcut (tray "Start with Windows") ---
+
+STARTUP_SHORTCUT_FILENAME = "QuickRemind.lnk"
+
+
+class StartupShortcutSpec:
+    """Link path + target details for the Windows Startup shortcut."""
+
+    __slots__ = ("link_path", "target", "arguments", "working_dir")
+
+    def __init__(self, link_path: Path, target: Path, arguments: str, working_dir: Path):
+        self.link_path = link_path
+        self.target = target
+        self.arguments = arguments
+        self.working_dir = working_dir
+
+
+def default_startup_dir() -> Path:
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+    return base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def startup_shortcut_spec(
+    startup_dir: Optional[Path] = None,
+    interpreter_path: Optional[Path] = None,
+    script_path: Optional[Path] = None,
+) -> StartupShortcutSpec:
+    """Compute the Startup .lnk path and target matching install.bat.
+
+    Defaults: ``<APPDATA>\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\QuickRemind.lnk``
+    pointing at ``<repo>\\.venv\\Scripts\\pythonw.exe`` with arguments
+    ``"<repo>\\app.pyw"`` and working directory = repo.
+    """
+    script = Path(script_path) if script_path is not None else _HERE / "app.pyw"
+    interpreter = (
+        Path(interpreter_path)
+        if interpreter_path is not None
+        else _HERE / ".venv" / "Scripts" / "pythonw.exe"
+    )
+    startup = Path(startup_dir) if startup_dir is not None else default_startup_dir()
+    return StartupShortcutSpec(
+        link_path=startup / STARTUP_SHORTCUT_FILENAME,
+        target=interpreter,
+        arguments=f'"{script}"',
+        working_dir=script.parent,
+    )
+
+
+def startup_shortcut_exists(startup_dir: Optional[Path] = None) -> bool:
+    try:
+        return startup_shortcut_spec(startup_dir=startup_dir).link_path.exists()
+    except Exception:
+        return False
+
+
+def create_startup_shortcut(
+    startup_dir: Optional[Path] = None,
+    interpreter_path: Optional[Path] = None,
+    script_path: Optional[Path] = None,
+) -> Path:
+    """Create QuickRemind.lnk in Startup via WScript.Shell (same target as install.bat)."""
+    spec = startup_shortcut_spec(startup_dir, interpreter_path, script_path)
+    if sys.platform != "win32":
+        raise RuntimeError("Windows startup shortcuts are only supported on Windows.")
+    spec.link_path.parent.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["QR_LNK_PATH"] = str(spec.link_path)
+    env["QR_LNK_TARGET"] = str(spec.target)
+    env["QR_LNK_ARGS"] = spec.arguments
+    env["QR_LNK_WORKDIR"] = str(spec.working_dir)
+    command = (
+        "$w=New-Object -ComObject WScript.Shell;"
+        "$s=$w.CreateShortcut($env:QR_LNK_PATH);"
+        "$s.TargetPath=$env:QR_LNK_TARGET;"
+        "$s.Arguments=$env:QR_LNK_ARGS;"
+        "$s.WorkingDirectory=$env:QR_LNK_WORKDIR;"
+        "$s.Description='QuickRemind background reminder app';"
+        "$s.Save()"
+    )
+    completed = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    if completed.returncode != 0 or not spec.link_path.exists():
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise RuntimeError(f"Could not create startup shortcut: {detail or 'unknown error'}")
+    return spec.link_path
+
+
+def remove_startup_shortcut(startup_dir: Optional[Path] = None) -> bool:
+    """Remove QuickRemind.lnk from Startup if present; returns True when a file was removed."""
+    spec = startup_shortcut_spec(startup_dir=startup_dir)
+    try:
+        spec.link_path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
 class MainListWindow(QMainWindow):
     """Main single-list window; closing hides it to tray unless shutting down."""
 
@@ -1716,6 +1822,7 @@ class QuickRemindApp(QObject):
         store: Optional[ReminderStore] = None,
         start_services: bool = True,
         list_window_state_path: Optional[Path] = None,
+        startup_dir: Optional[Path] = None,
     ):
         super().__init__()
         self.store = store or ReminderStore(DB_PATH)
@@ -1723,6 +1830,7 @@ class QuickRemindApp(QObject):
             self.list_window_state_path = Path(list_window_state_path)
         else:
             self.list_window_state_path = Path(self.store.path).parent / LIST_WINDOW_STATE_FILENAME
+        self.startup_dir = Path(startup_dir) if startup_dir is not None else None
         self.is_first_run = bool(getattr(self.store, "is_new_database", False))
         self.theme = detect_system_theme()
         self._theme_applied = False
@@ -1758,6 +1866,7 @@ class QuickRemindApp(QObject):
         self._pause_1h_action: Optional[QAction] = None
         self._pause_tomorrow_action: Optional[QAction] = None
         self._resume_action: Optional[QAction] = None
+        self._start_with_windows_action: Optional[QAction] = None
         self._last_tray_overdue: Optional[bool] = None
 
         self._poll_timer = QTimer(self)
@@ -1990,11 +2099,63 @@ class QuickRemindApp(QObject):
         menu.addAction(self._resume_action)
         menu.addSeparator()
 
+        self._start_with_windows_action = QAction("Start with Windows", menu)
+        self._start_with_windows_action.setCheckable(True)
+        self._start_with_windows_action.setChecked(startup_shortcut_exists(self.startup_dir))
+        self._start_with_windows_action.triggered.connect(self._on_start_with_windows_toggled)
+        menu.addAction(self._start_with_windows_action)
+        menu.addSeparator()
+
         exit_action = QAction("Exit QuickRemind", menu)
         exit_action.triggered.connect(self.exit_app)
         menu.addAction(exit_action)
+        menu.aboutToShow.connect(self._refresh_tray_menu_state)
         self._refresh_tray_state()
         return menu
+
+    def _refresh_tray_menu_state(self) -> None:
+        self._refresh_tray_state()
+        if self._start_with_windows_action is not None:
+            self._start_with_windows_action.setChecked(startup_shortcut_exists(self.startup_dir))
+
+    def _show_tray_message(self, message: str, warning: bool = False) -> None:
+        tray = self.tray_icon
+        if tray is None or not hasattr(tray, "showMessage"):
+            return
+        try:
+            icon = (
+                QSystemTrayIcon.MessageIcon.Warning
+                if warning
+                else QSystemTrayIcon.MessageIcon.Information
+            )
+            tray.showMessage(APP_NAME, message, icon, 6000)
+        except Exception:
+            pass
+
+    def _on_start_with_windows_toggled(self, checked: bool) -> None:
+        self.set_start_with_windows(checked)
+
+    def set_start_with_windows(self, enabled: bool) -> bool:
+        """Create/remove the Startup shortcut; failures are logged and shown via tray."""
+        try:
+            if enabled:
+                create_startup_shortcut(startup_dir=self.startup_dir)
+            else:
+                remove_startup_shortcut(startup_dir=self.startup_dir)
+            actual = startup_shortcut_exists(self.startup_dir)
+            if self._start_with_windows_action is not None:
+                self._start_with_windows_action.setChecked(actual)
+            return actual == bool(enabled)
+        except Exception as exc:
+            log_error(f"Start with Windows toggle failed: {exc}")
+            actual = startup_shortcut_exists(self.startup_dir)
+            if self._start_with_windows_action is not None:
+                self._start_with_windows_action.setChecked(actual)
+            self._show_tray_message(
+                "Couldn't update Start with Windows. See quickremind.log for details.",
+                warning=True,
+            )
+            return False
 
     def _on_tray_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

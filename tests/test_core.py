@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time as time_mod
@@ -1242,6 +1243,147 @@ class ListWindowGeometryTests(unittest.TestCase):
                 app.restore_list_window_geometry(path, [screen]).getRect(),
                 app.QRect(300, 200, 900, 700).getRect(),
             )
+
+
+class StartupShortcutTests(unittest.TestCase):
+    def test_spec_builds_link_path_target_arguments_and_workdir(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            startup = root / "Startup"
+            interpreter = root / "venv" / "Scripts" / "pythonw.exe"
+            script = root / "repo" / "app.pyw"
+            spec = app.startup_shortcut_spec(startup, interpreter, script)
+            self.assertEqual(spec.link_path, startup / "QuickRemind.lnk")
+            self.assertEqual(spec.target, interpreter)
+            self.assertEqual(spec.arguments, f'"{script}"')
+            self.assertEqual(spec.working_dir, script.parent)
+
+        default = app.startup_shortcut_spec()
+        self.assertEqual(default.link_path.name, "QuickRemind.lnk")
+        self.assertEqual(default.link_path.parent, app.default_startup_dir())
+        self.assertEqual(default.link_path.parent.name, "Startup")
+        self.assertEqual(default.target, app._HERE / ".venv" / "Scripts" / "pythonw.exe")
+        self.assertEqual(default.arguments, f'"{app._HERE / "app.pyw"}"')
+        self.assertEqual(default.working_dir, app._HERE)
+
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.dict(os.environ, {"APPDATA": temp}):
+                expected = (
+                    Path(temp) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+                )
+                self.assertEqual(app.default_startup_dir(), expected)
+                self.assertEqual(app.startup_shortcut_spec().link_path, expected / "QuickRemind.lnk")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows startup shortcut test")
+    def test_create_and_remove_shortcut_in_temp_startup_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            startup = root / "Startup"
+            interpreter = root / "pythonw.exe"
+            script = root / "app.pyw"
+            self.assertFalse(app.startup_shortcut_exists(startup))
+
+            link = app.create_startup_shortcut(startup, interpreter, script)
+            self.assertEqual(link, startup / "QuickRemind.lnk")
+            self.assertTrue(link.exists())
+            self.assertTrue(app.startup_shortcut_exists(startup))
+
+            env = os.environ.copy()
+            env["QR_LNK_PATH"] = str(link)
+            result = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "$w=New-Object -ComObject WScript.Shell; "
+                    "$s=$w.CreateShortcut($env:QR_LNK_PATH); "
+                    "Write-Output $s.TargetPath; "
+                    "Write-Output $s.Arguments; "
+                    "Write-Output $s.WorkingDirectory",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+                check=True,
+            )
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[0], str(interpreter))
+            self.assertEqual(lines[1], f'"{script}"')
+            self.assertEqual(lines[2], str(script.parent))
+
+            self.assertTrue(app.remove_startup_shortcut(startup))
+            self.assertFalse(link.exists())
+            self.assertFalse(app.startup_shortcut_exists(startup))
+            # Removing again is a harmless no-op.
+            self.assertFalse(app.remove_startup_shortcut(startup))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows startup shortcut test")
+    def test_tray_toggle_action_and_menu_open_refresh(self) -> None:
+        qapp = _qapp()
+        with tempfile.TemporaryDirectory() as temp:
+            startup = Path(temp) / "Startup"
+            store = core.ReminderStore(Path(temp) / "startup_ui.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False, startup_dir=startup)
+            try:
+                menu = qr._build_tray_menu()
+                action = qr._start_with_windows_action
+                self.assertIsNotNone(action)
+                self.assertEqual(action.text(), "Start with Windows")
+                self.assertTrue(action.isCheckable())
+                self.assertFalse(action.isChecked())
+                self.assertIn(action, menu.actions())
+
+                action.trigger()
+                qapp.processEvents()
+                self.assertTrue(app.startup_shortcut_exists(startup))
+                self.assertTrue(action.isChecked())
+
+                # A change made outside the app is reflected whenever the menu reopens.
+                (startup / "QuickRemind.lnk").unlink()
+                menu.aboutToShow.emit()
+                self.assertFalse(action.isChecked())
+                app.create_startup_shortcut(startup_dir=startup)
+                menu.aboutToShow.emit()
+                self.assertTrue(action.isChecked())
+
+                action.trigger()
+                qapp.processEvents()
+                self.assertFalse(app.startup_shortcut_exists(startup))
+                self.assertFalse(action.isChecked())
+            finally:
+                qr.shutdown()
+                qapp.processEvents()
+
+    def test_toggle_failure_logs_notifies_and_resets_check_state(self) -> None:
+        qapp = _qapp()
+        messages: list[tuple[str, str]] = []
+
+        class _FakeTray:
+            def showMessage(self, title, message, icon, duration) -> None:
+                messages.append((title, message))
+
+        with tempfile.TemporaryDirectory() as temp:
+            startup = Path(temp) / "Startup"
+            store = core.ReminderStore(Path(temp) / "startup_fail_ui.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False, startup_dir=startup)
+            try:
+                qr._build_tray_menu()
+                action = qr._start_with_windows_action
+                qr.tray_icon = _FakeTray()
+                with mock.patch.object(
+                    app, "create_startup_shortcut", side_effect=RuntimeError("boom")
+                ), mock.patch.object(app, "log_error") as log_mock:
+                    action.trigger()
+                    qapp.processEvents()
+                self.assertFalse(action.isChecked())
+                self.assertTrue(messages)
+                self.assertIn("Start with Windows", messages[0][1])
+                self.assertEqual(log_mock.call_count, 1)
+                self.assertIn("boom", str(log_mock.call_args.args[0]))
+            finally:
+                qr.shutdown()
+                qapp.processEvents()
 
 
 class QtUiSmokeTests(unittest.TestCase):

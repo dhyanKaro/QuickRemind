@@ -55,4 +55,5 @@ The list window remembers its size and position across launches; if that positio
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
 A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).
 The error log %LOCALAPPDATA%\QuickRemind\quickremind.log is rotated to quickremind.log.1 at about 256 KB, keeping one old copy.
-To stop automatic startup, run uninstall.bat (your local database in %LOCALAPPDATA%\QuickRemind is kept).
+To stop automatic startup, run uninstall.bat or uncheck Start with Windows in the tray menu
+(your local database in %LOCALAPPDATA%\QuickRemind is kept). The tray checkmark shows whether the startup shortcut exists.
