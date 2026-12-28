@@ -42,7 +42,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 2. Place the `quickremind` folder somewhere permanent (for example `Documents\QuickRemind`).
 3. Double-click **`install.bat`**.
    - Creates an isolated `.venv` virtual environment.
-   - Installs dependencies (`dateparser`, `PySide6-Essentials`).
+   - Installs dependencies (`dateparser`, `PySide6-Essentials`) from the pinned `requirements.lock` file (exact versions of all runtime and transitive packages); `requirements.txt` remains the short human-facing dependency list.
    - Adds a `QuickRemind` shortcut to your Windows Startup folder.
    - Launches QuickRemind; the very first launch opens the reminder list, and later launches (including Windows startup) start minimized to the tray.
 
@@ -85,11 +85,13 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ## Running Automated Tests
 
-From the `quickremind` directory:
+Double-click **`run-tests.bat`**, or from the `quickremind` directory run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+`requirements.lock` pins the exact versions installed by `install.bat`; `requirements.txt` lists the top-level runtime packages (`dateparser`, `PySide6-Essentials`).
 
 ---
 

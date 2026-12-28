@@ -1,0 +1,9 @@
+dateparser==1.5.1
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1
+python-dateutil==4.0.0
+pytz==2026.6
+regex==2026.12.28
+six==1.17.0
+tzlocal==5.4.5
+tzdata==2026.6

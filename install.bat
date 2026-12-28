@@ -27,7 +27,7 @@ if not exist "%VENV_PY%" (
 echo Installing QuickRemind packages...
 "%VENV_PY%" -m pip install --upgrade pip
 if errorlevel 1 goto :failed
-"%VENV_PY%" -m pip install -r "%APP_DIR%requirements.txt"
+"%VENV_PY%" -m pip install -r "%APP_DIR%requirements.lock"
 if errorlevel 1 goto :failed
 
 echo Creating a shortcut in your Windows Startup folder...
