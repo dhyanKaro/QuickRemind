@@ -803,6 +803,30 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 reopened.close()
 
+    def test_new_database_flag_marks_only_the_first_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "first_run.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                self.assertTrue(store.is_new_database)
+                store.add("First reminder")
+            finally:
+                store.close()
+
+            reopened = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                self.assertFalse(reopened.is_new_database)
+            finally:
+                reopened.close()
+
+            empty_path = Path(temp) / "empty.sqlite3"
+            empty_path.touch()
+            empty_store = core.ReminderStore(empty_path, auto_backup=False)
+            try:
+                self.assertTrue(empty_store.is_new_database)
+            finally:
+                empty_store.close()
+
 
 class LocalTimeAndDstTests(unittest.TestCase):
     """Pins the naive local wall-clock storage contract documented in README/AGENTS."""
@@ -1068,6 +1092,35 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.assertFalse(qr.list_window.isVisible())
             finally:
                 qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_startup_opens_list_only_on_first_run_or_explicit_flag(self) -> None:
+        # Subsequent launches (no flags) stay minimized to the tray.
+        self.assertIsNone(app.startup_window_purpose(False, False, False))
+        # Very first run opens the list, as does an explicit --list.
+        self.assertEqual(app.startup_window_purpose(True, False, False), "list")
+        self.assertEqual(app.startup_window_purpose(False, True, False), "list")
+        self.assertEqual(app.startup_window_purpose(True, True, False), "list")
+        # --capture still takes precedence, including on the first run.
+        self.assertEqual(app.startup_window_purpose(False, False, True), "capture")
+        self.assertEqual(app.startup_window_purpose(True, True, True), "capture")
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "first_run_ui.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                self.assertTrue(qr.is_first_run)
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+            reopened = core.ReminderStore(db_path, auto_backup=False)
+            qr2 = app.QuickRemindApp(store=reopened, start_services=False)
+            try:
+                self.assertFalse(qr2.is_first_run)
+            finally:
+                qr2.shutdown()
                 self.qapp.processEvents()
 
     def test_tray_pause_options_tooltip_expiry_and_resume_catch_up(self) -> None:

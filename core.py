@@ -1227,6 +1227,10 @@ class ReminderStore:
     def __init__(self, path: Path, auto_backup: bool = True):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.is_new_database = (not self.path.exists()) or self.path.stat().st_size == 0
+        except OSError:
+            self.is_new_database = False
         self.lock = threading.RLock()
         self._listeners: list[Callable[[], None]] = []
         self.conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10.0)

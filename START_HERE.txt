@@ -2,7 +2,8 @@ QUICKREMIND: WINDOWS 11
 
 1) Install Python 3.11+ from https://www.python.org/downloads/windows/ (enable Python Launcher).
 2) Keep this folder somewhere permanent, such as Documents\QuickRemind.
-3) Double-click install.bat.
+3) Double-click install.bat. The very first launch opens your reminder list; every later launch
+   (including Windows startup) starts minimized to the system tray.
 4) Press Ctrl + Alt + Space anywhere to capture a reminder, thought, or recurring message.
 
 Examples:

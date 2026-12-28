@@ -1580,6 +1580,7 @@ class QuickRemindApp(QObject):
     def __init__(self, store: Optional[ReminderStore] = None, start_services: bool = True):
         super().__init__()
         self.store = store or ReminderStore(DB_PATH)
+        self.is_first_run = bool(getattr(self.store, "is_new_database", False))
         self.theme = detect_system_theme()
         self._theme_applied = False
 
@@ -2858,6 +2859,15 @@ def _acquire_single_instance_or_signal(open_capture: bool = False) -> Optional[i
     return mutex
 
 
+def startup_window_purpose(is_first_run: bool, want_list: bool, want_capture: bool) -> Optional[str]:
+    """Pick the window to open on launch. Explicit flags win; otherwise open the list only on the very first run."""
+    if want_capture:
+        return "capture"
+    if want_list or is_first_run:
+        return "list"
+    return None
+
+
 def main() -> None:
     if sys.platform != "win32":
         print("QuickRemind is designed for Windows 11.")
@@ -2889,9 +2899,10 @@ def main() -> None:
     qr._theme_applied = True
     app._quickremind = qr  # type: ignore[attr-defined]  # keep a strong reference
 
-    if want_capture:
+    startup_target = startup_window_purpose(qr.is_first_run, want_list, want_capture)
+    if startup_target == "capture":
         QTimer.singleShot(150, qr.show_capture)
-    elif want_list:
+    elif startup_target == "list":
         QTimer.singleShot(150, qr.show_list_window)
 
     try:
