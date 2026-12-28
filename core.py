@@ -87,6 +87,13 @@ TIME_OF_DAY_RE = re.compile(
     r"\b(?:in\s+the\s+|at\s+)?(?P<tod>morning|afternoon|evening)\b",
     re.IGNORECASE,
 )
+# A time-of-day word directly attached to a clock time, e.g. "evening at 8" or "at 8 in the evening".
+TOD_BEFORE_TIME_RE = re.compile(
+    r"\b(?:this\s+)?(?P<tod>morning|afternoon|evening|night)\s+$", re.IGNORECASE
+)
+TOD_AFTER_TIME_RE = re.compile(
+    r"\s+in\s+the\s+(?P<tod>morning|afternoon|evening|night)\b", re.IGNORECASE
+)
 
 # Recurrence patterns
 RECUR_SHORTHAND_RE = re.compile(
@@ -525,6 +532,40 @@ def _strip_spans_and_clean(original: str, spans: list[tuple[int, int]]) -> str:
     return title
 
 
+def _qualified_clock_span(
+    text: str, match: "re.Match[str]", spans: list[tuple[int, int]]
+) -> tuple[int, int, Optional[str]]:
+    """Extend a clock-time match to cover an adjacent time-of-day word.
+
+    Returns (start, end, tod) where ``tod`` is the qualifying word if one directly
+    precedes ("evening at 8") or follows ("at 8 in the evening") the clock time.
+    """
+    start, end = match.span()
+    tod: Optional[str] = None
+    before = TOD_BEFORE_TIME_RE.search(text[:start])
+    if before:
+        # Include a leading "this " so "this evening at 7" strips cleanly.
+        start = before.start()
+        tod = before.group("tod").lower()
+    after = TOD_AFTER_TIME_RE.match(text, end)
+    if after:
+        end = after.end()
+        tod = after.group("tod").lower()
+    if tod is None or _overlaps(spans, start, end):
+        return match.start(), match.end(), None
+    return start, end, tod
+
+
+def _apply_time_of_day(hour: int, tod: str) -> int:
+    """Resolve a bare 12-hour clock value using morning/afternoon/evening/night."""
+    tod = tod.lower()
+    if tod == "morning":
+        return 0 if hour == 12 else hour
+    if 1 <= hour <= 11:
+        return hour + 12
+    return hour
+
+
 def _extract_time(
     text: str, spans: list[tuple[int, int]]
 ) -> tuple[Optional[time], bool]:
@@ -547,7 +588,9 @@ def _extract_time(
                 hour += 12
             elif ampm == "am" and hour == 12:
                 hour = 0
-            _mask_span(spans, *match.span())
+            # "evening at 8pm": the clock is already exact; just consume the qualifier too.
+            start, end, _ = _qualified_clock_span(text, match, spans)
+            _mask_span(spans, start, end)
             return time(hour, minute), True
 
     match = TIME_24_RE.search(text)
@@ -559,11 +602,16 @@ def _extract_time(
     if match and not _overlaps(spans, *match.span()):
         hour = int(match.group("hour"))
         minute = int(match.group("minute") or 0)
-        # Sensible daytime interpretation for bare "at 9" or "at 3:30":
-        # 1..7 -> PM (13:00..19:00), 8..11 -> AM, 12 -> 12:00 PM
-        if 1 <= hour <= 7:
-            hour += 12
-        _mask_span(spans, *match.span())
+        start, end, tod = _qualified_clock_span(text, match, spans)
+        if tod:
+            # "evening at 8" -> 8 PM, "morning at 8" -> 8 AM
+            hour = _apply_time_of_day(hour, tod)
+        else:
+            # Sensible daytime interpretation for bare "at 9" or "at 3:30":
+            # 1..7 -> PM (13:00..19:00), 8..11 -> AM, 12 -> 12:00 PM
+            if 1 <= hour <= 7:
+                hour += 12
+        _mask_span(spans, start, end)
         return time(hour, minute), True
 
     match = TIME_OF_DAY_RE.search(text)

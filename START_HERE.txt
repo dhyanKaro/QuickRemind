@@ -10,6 +10,8 @@ Examples:
   Dentist after two weeks
   Pay rent tomorrow at 9am
   Pick up the package next Friday
+  Dinner Friday evening at 8
+  Pay the invoice tomorrow at midnight
   Renew passport December 3rd
   Book the trip next year
   "Simplicity is prerequisite for reliability." every Sunday

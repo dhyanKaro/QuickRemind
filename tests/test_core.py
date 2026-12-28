@@ -193,6 +193,36 @@ class NaturalDateParsingTests(unittest.TestCase):
         self.assertEqual(entry.title, "Read article")
         self.assertEqual(entry.due_at, datetime(2026, 12, 29, 18, 0, 0))
 
+    def test_time_of_day_qualifies_bare_clock_time(self) -> None:
+        # "evening at 8" -> 8 PM (a bare "at 8" alone still means 8 AM), and the
+        # qualifier is stripped from the title instead of being left behind.
+        e1 = core.parse_entry("Dinner Friday evening at 8", self.now)
+        self.assertEqual(e1.title, "Dinner")
+        self.assertEqual(e1.due_at, datetime(2027, 1, 1, 20, 0, 0))
+
+        e2 = core.parse_entry("Client call Friday morning at 9", self.now)
+        self.assertEqual(e2.title, "Client call")
+        self.assertEqual(e2.due_at, datetime(2027, 1, 1, 9, 0, 0))
+
+        e3 = core.parse_entry("Call mom at 8 in the evening", self.now)
+        self.assertEqual(e3.title, "Call mom")
+        self.assertEqual(e3.due_at, datetime(2026, 12, 27, 20, 0, 0))
+
+        # An explicit am/pm clock is already exact; the qualifier is simply consumed.
+        e4 = core.parse_entry("Dinner Friday evening at 8pm", self.now)
+        self.assertEqual(e4.title, "Dinner")
+        self.assertEqual(e4.due_at, datetime(2027, 1, 1, 20, 0, 0))
+
+    def test_midnight_time_phrase(self) -> None:
+        # 4:00 PM now -> "at midnight" means the next midnight (start of tomorrow).
+        e1 = core.parse_entry("Submit form at midnight", self.now)
+        self.assertEqual(e1.title, "Submit form")
+        self.assertEqual(e1.due_at, datetime(2026, 12, 28, 0, 0, 0))
+
+        e2 = core.parse_entry("Pay the invoice tomorrow at midnight", self.now)
+        self.assertEqual(e2.title, "Pay the invoice")
+        self.assertEqual(e2.due_at, datetime(2026, 12, 28, 0, 0, 0))
+
     def test_noon_and_tonight(self) -> None:
         e1 = core.parse_entry("Pay the invoice tomorrow at noon", self.now)
         self.assertEqual(e1.title, "Pay the invoice")
@@ -244,6 +274,8 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("Call mom at 6pm", ["at 6pm"]),
             ("Call mom in an hour and a half", ["in an hour and a half"]),
             ("Call mom 2 hours from now", ["2 hours from now"]),
+            ("Dinner Friday evening at 8", ["Friday", "evening at 8"]),
+            ("Pay the invoice tomorrow at midnight", ["tomorrow", "at midnight"]),
             ("Just a plain note", []),
         ]
         for text, expected in cases:

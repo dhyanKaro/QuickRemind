@@ -14,7 +14,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **Local natural-language date & recurrence parsing**: Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
   - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`, `Call mom in an hour and a half`, `Call mom 2 hours from now`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`
-  - *Times:* `Tomorrow at 9am`, `Friday at 3:30pm`, `Next Tuesday evening`, `Tonight`, `Tomorrow at noon`
+  - *Times:* `Tomorrow at 9am`, `Friday at 3:30pm`, `Next Tuesday evening`, `Friday evening at 8` (8 PM), `Tonight`, `Tomorrow at noon`, `Tomorrow at midnight`
   - *Recurring:* `Every day`, `Every week`, `Weekly`, `Every Sunday`, `Every Monday at 10am`, `Every month`, `Every year`
   - *Undated:* Any entry without a date expression is saved cleanly without a due date.
 - **Actionable due popup**: When an entry becomes due, a compact notification window offers one-click actions:
@@ -72,7 +72,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 ## Default Date Rules
 
 - **Date-only entries** default to **9:00 AM** local time.
-- **Time-of-day words:** `morning` → 9:00 AM, `afternoon` → 2:00 PM, `evening` → 6:00 PM, `tonight` → 8:00 PM.
+- **Time-of-day words:** `morning` → 9:00 AM, `afternoon` → 2:00 PM, `evening` → 6:00 PM, `tonight` → 8:00 PM. Next to a clock time they decide AM or PM instead: `Friday evening at 8` → 8:00 PM, `Friday morning at 9` → 9:00 AM.
 - **Month/day without a year** (e.g. `December 3rd`) automatically selects the next future occurrence.
 - **Numeric slash dates** (`12/03/2027` or `12/03`) use `MM/DD/YYYY` (`MM/DD`) format.
 
