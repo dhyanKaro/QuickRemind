@@ -58,6 +58,7 @@ entries; pending and recurring reminders are never touched.
 Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 Focus a list card and press Delete (or click Delete) to remove that entry immediately; an Undo toast stays for about 6 seconds to restore it.
+In the list, Up/Down move between visible rows, Space toggles Done (or Undo on completed rows), and Enter edits a pending row; typing in the quick-add bar is never hijacked.
 After adding an entry in the list, focus stays in the quick-add bar for the next one.
 The list window remembers its size and position across launches; if that position is off-screen it resets/clamps safely to the current display.
 QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.

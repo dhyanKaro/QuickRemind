@@ -2078,6 +2078,181 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_list_keyboard_navigation_space_toggle_and_enter_edit(self) -> None:
+        from PySide6.QtGui import QKeyEvent
+
+        def _press(widget, key, text: str = "") -> None:
+            app.QApplication.sendEvent(
+                widget,
+                QKeyEvent(
+                    app.QEvent.Type.KeyPress,
+                    key,
+                    app.Qt.KeyboardModifier.NoModifier,
+                    text,
+                ),
+            )
+            self.qapp.processEvents()
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "keyboard_nav.sqlite3", auto_backup=False)
+            future_due = (datetime.now() + timedelta(days=2)).replace(second=0, microsecond=0)
+            recurring_id = store.add(
+                "Nav recurring",
+                due=future_due,
+                recurrence=core.RecurrenceRule(freq="daily", time_str="09:00"),
+            )
+            entry_ids = [store.add(f"Nav entry {i:02d}") for i in range(20)]
+            completed_id = store.add("Nav completed", due=datetime.now() + timedelta(days=3))
+            store.complete(completed_id)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+                qr.show_completed_checkbox.setChecked(True)
+                self.qapp.processEvents()
+
+                def _card(reminder_id: int):
+                    for i in range(qr.list_cards_layout.count()):
+                        widget = qr.list_cards_layout.itemAt(i).widget()
+                        if (
+                            isinstance(widget, app.ListCard)
+                            and widget.property("reminderId") == reminder_id
+                        ):
+                            return widget
+                    return None
+
+                first = _card(recurring_id)
+                self.assertIsNotNone(first)
+                first.setFocus()
+                self.qapp.processEvents()
+                self.assertIs(self.qapp.focusWidget(), first)
+
+                # Up on the first card stays put; Down moves in display order.
+                _press(first, app.Qt.Key.Key_Up)
+                self.assertIs(self.qapp.focusWidget(), first)
+                _press(first, app.Qt.Key.Key_Down)
+                self.assertIs(self.qapp.focusWidget(), _card(entry_ids[0]))
+                _press(self.qapp.focusWidget(), app.Qt.Key.Key_Up)
+                self.assertIs(self.qapp.focusWidget(), first)
+
+                # Walk far down: focus follows the visible cards and scrolls into view.
+                for _ in range(16):
+                    _press(self.qapp.focusWidget(), app.Qt.Key.Key_Down)
+                focused = self.qapp.focusWidget()
+                self.assertIs(focused, _card(entry_ids[15]))
+                by_text = {b.text(): b for b in focused.findChildren(app.QPushButton)}
+                self.assertTrue(by_text["Edit"].isVisible(), "focused row should reveal secondary actions")
+                bar = qr.list_scroll.verticalScrollBar()
+                self.assertGreater(bar.value(), 0)
+                _press(focused, app.Qt.Key.Key_Up)
+                self.assertIs(self.qapp.focusWidget(), _card(entry_ids[14]))
+
+                # Space toggles Done on a pending non-recurring card.
+                target = _card(entry_ids[2])
+                target.setFocus()
+                self.qapp.processEvents()
+                _press(target, app.Qt.Key.Key_Space)
+                self.assertEqual(store.get(entry_ids[2])["status"], "completed")
+                self.assertIsNotNone(store.get(entry_ids[2])["completed_at"])
+
+                # Space on a recurring card advances to its next occurrence and keeps it pending.
+                rec_card = _card(recurring_id)
+                before = datetime.fromisoformat(store.get(recurring_id)["due_at"])
+                rec_card.setFocus()
+                self.qapp.processEvents()
+                _press(rec_card, app.Qt.Key.Key_Space)
+                row = store.get(recurring_id)
+                self.assertEqual(row["status"], "pending")
+                self.assertGreater(datetime.fromisoformat(row["due_at"]), before)
+
+                # Space on a completed card acts as Undo.
+                completed_card = _card(completed_id)
+                self.assertIsNotNone(completed_card)
+                completed_card.setFocus()
+                self.qapp.processEvents()
+                _press(completed_card, app.Qt.Key.Key_Space)
+                self.assertEqual(store.get(completed_id)["status"], "pending")
+
+                opened: list[int] = []
+
+                class _FakeEditDialog:
+                    def __init__(self, parent, row, on_save, default_time=None):
+                        opened.append(int(row["id"]))
+
+                    def exec(self):
+                        return app.QDialog.DialogCode.Rejected
+
+                with mock.patch.object(app, "EditEntryDialog", _FakeEditDialog):
+                    # Enter on a pending card requests Edit for that entry.
+                    edit_card = _card(entry_ids[4])
+                    edit_card.setFocus()
+                    self.qapp.processEvents()
+                    _press(edit_card, app.Qt.Key.Key_Return)
+                    self.assertEqual(opened, [entry_ids[4]])
+
+                    # Enter on a completed card does not request Edit.
+                    store.complete(entry_ids[5])
+                    qr.refresh_list_window()
+                    self.qapp.processEvents()
+                    done_card = _card(entry_ids[5])
+                    self.assertIsNotNone(done_card)
+                    done_card.setFocus()
+                    self.qapp.processEvents()
+                    _press(done_card, app.Qt.Key.Key_Return)
+                    self.assertEqual(opened, [entry_ids[4]])
+
+                # Typing in the quick-add input is never hijacked by list navigation.
+                pending_before = {
+                    int(r["id"]): r["status"] for r in store.all_pending()
+                }
+                add_input = qr.list_add_input
+                # Recurring Done showed a non-activating toast; in offscreen Qt it can take
+                # activation, so bring the list back to front before testing add-bar typing.
+                if qr.toast_window is not None:
+                    qr._close_toast(qr.toast_window)
+                qr.list_window.raise_()
+                qr.list_window.activateWindow()
+                add_input.setFocus()
+                self.qapp.processEvents()
+                self.assertIs(self.qapp.focusWidget(), add_input)
+                for ch in ("a", "b", "c", " "):
+                    key = app.Qt.Key.Key_Space if ch == " " else app.Qt.Key.Key_A
+                    _press(add_input, key, ch)
+                self.assertEqual(add_input.toPlainText(), "abc ")
+                self.assertIs(self.qapp.focusWidget(), add_input)
+                _press(add_input, app.Qt.Key.Key_Up)
+                self.assertIs(self.qapp.focusWidget(), add_input)
+                self.assertEqual(
+                    {int(r["id"]): r["status"] for r in store.all_pending()},
+                    pending_before,
+                )
+
+                # Space on the Show completed checkbox toggles it, not a focused card action.
+                add_input.setPlainText("")
+                checkbox = qr.show_completed_checkbox
+                checkbox.setFocus()
+                self.qapp.processEvents()
+                checked_before = checkbox.isChecked()
+                for event_type in (app.QEvent.Type.KeyPress, app.QEvent.Type.KeyRelease):
+                    app.QApplication.sendEvent(
+                        checkbox,
+                        QKeyEvent(
+                            event_type,
+                            app.Qt.Key.Key_Space,
+                            app.Qt.KeyboardModifier.NoModifier,
+                            " ",
+                        ),
+                    )
+                self.qapp.processEvents()
+                self.assertNotEqual(checkbox.isChecked(), checked_before)
+                self.assertEqual(
+                    {int(r["id"]): r["status"] for r in store.all_pending()},
+                    pending_before,
+                )
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_delete_undo_round_trip_and_expiry(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             store = core.ReminderStore(Path(temp) / "undo.sqlite3", auto_backup=False)

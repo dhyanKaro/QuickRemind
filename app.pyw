@@ -1593,9 +1593,19 @@ class ListCard(QFrame):
     shows only its primary actions at rest.
     """
 
-    def __init__(self, on_delete: Callable[[], None], reveal_widgets: Optional[list[QWidget]] = None):
+    def __init__(
+        self,
+        on_delete: Callable[[], None],
+        reveal_widgets: Optional[list[QWidget]] = None,
+        on_navigate: Optional[Callable[[int], None]] = None,
+        on_toggle_done: Optional[Callable[[], None]] = None,
+        on_edit: Optional[Callable[[], None]] = None,
+    ):
         super().__init__()
         self._on_delete = on_delete
+        self._on_navigate = on_navigate
+        self._on_toggle_done = on_toggle_done
+        self._on_edit = on_edit
         self._reveal_widgets: list[QWidget] = []
         self._hover_depth = 0
         self._reveal_shown = False
@@ -1639,8 +1649,21 @@ class ListCard(QFrame):
         return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        if event.key() == Qt.Key.Key_Delete:
+        key = event.key()
+        if key == Qt.Key.Key_Delete:
             self._on_delete()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self._on_navigate is not None:
+            self._on_navigate(-1 if key == Qt.Key.Key_Up else 1)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Space and self._on_toggle_done is not None:
+            self._on_toggle_done()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._on_edit is not None:
+            self._on_edit()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -3169,7 +3192,12 @@ class QuickRemindApp(QObject):
         rule = RecurrenceRule.from_json(row["recurrence"])
         is_overdue = (not completed) and due is not None and due <= now
 
-        card = ListCard(lambda: self._delete_from_list(row))
+        card = ListCard(
+            lambda: self._delete_from_list(row),
+            on_navigate=lambda step, i=rid: self._navigate_list_card(i, step),
+            on_toggle_done=lambda i=rid: self._toggle_list_card_done(i),
+            on_edit=None if completed else (lambda i=rid: self._edit_list_card(i)),
+        )
         card.setProperty("reminderId", rid)
         if completed:
             card.setObjectName("completedCard")
@@ -3271,6 +3299,72 @@ class QuickRemindApp(QObject):
 
         card_lay.addLayout(btn_col)
         return card
+
+    def _visible_list_cards(self) -> list[ListCard]:
+        if self.list_window is None or not self.list_window.isVisible():
+            return []
+        cards: list[ListCard] = []
+        if self.list_cards_layout is None:
+            return cards
+        for i in range(self.list_cards_layout.count()):
+            item = self.list_cards_layout.itemAt(i)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, ListCard) and widget.isVisible():
+                cards.append(widget)
+        return cards
+
+    def _visible_list_card_index(self, reminder_id: int) -> int:
+        for index, card in enumerate(self._visible_list_cards()):
+            if card.property("reminderId") == reminder_id:
+                return index
+        return -1
+
+    def _focus_list_card_at(self, index: int) -> None:
+        cards = self._visible_list_cards()
+        if not cards:
+            return
+        target = cards[max(0, min(int(index), len(cards) - 1))]
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self.list_scroll is not None:
+            self.list_scroll.ensureWidgetVisible(target, 0, 0)
+
+    def _navigate_list_card(self, reminder_id: int, step: int) -> None:
+        cards = self._visible_list_cards()
+        if not cards:
+            return
+        index = next(
+            (i for i, card in enumerate(cards) if card.property("reminderId") == reminder_id),
+            -1,
+        )
+        if index < 0:
+            return
+        target = cards[max(0, min(index + int(step), len(cards) - 1))]
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self.list_scroll is not None:
+            self.list_scroll.ensureWidgetVisible(target, 0, 0)
+
+    def _toggle_list_card_done(self, reminder_id: int) -> None:
+        row = self.store.get(reminder_id)
+        if row is None:
+            return
+        index = self._visible_list_card_index(reminder_id)
+        if row["status"] == "completed":
+            self._uncomplete_from_list(reminder_id)
+        else:
+            self._complete_from_list(reminder_id)
+        cards = self._visible_list_cards()
+        if cards:
+            self._focus_list_card_at(min(max(index, 0), len(cards) - 1))
+
+    def _edit_list_card(self, reminder_id: int) -> None:
+        row = self.store.get(reminder_id)
+        if row is None or row["status"] == "completed":
+            return
+        index = self._visible_list_card_index(reminder_id)
+        self._edit_from_list(row)
+        cards = self._visible_list_cards()
+        if cards:
+            self._focus_list_card_at(min(max(index, 0), len(cards) - 1))
 
     def _complete_from_list(self, reminder_id: int) -> None:
         row = self.store.get(reminder_id)
