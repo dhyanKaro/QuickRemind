@@ -42,6 +42,9 @@ Choose Date rejects times that have already passed instead of rescheduling into 
 Editing an entry's schedule also rejects past times; changing only the text of an overdue entry still saves.
 Closing a popup never deletes or completes your reminder.
 
+Quick Capture and the due popup open on the monitor where your mouse is and stay clamped inside it,
+including high-DPI and mixed-DPI multi-monitor setups. Key controls have screen-reader names.
+
 Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
 Right-click the tray icon to pause reminders for 1 hour or until tomorrow at 9:00 AM, then resume when ready;
 pausing survives restarts and resume/expiry catches up missed reminders once without duplicates.

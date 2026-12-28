@@ -1090,14 +1090,19 @@ class QuickCaptureWindow(QWidget):
             font_size=FONT_SIZE_CAPTURE,
         )
         self.input.setMinimumWidth(470)
+        self.input.setAccessibleName("Quick capture input")
+        self.input.setAccessibleDescription("Type a reminder with an optional date or recurrence.")
         input_row.addWidget(self.input, 1)
         self.add_btn = make_button("Add", "primary", self)
         self.add_btn.setMinimumHeight(38)
         self.add_btn.setMinimumWidth(64)
+        self.add_btn.setAccessibleName("Add reminder")
+        self.add_btn.setToolTip("Save reminder")
         input_row.addWidget(self.add_btn)
         layout.addLayout(input_row)
 
         self.preview_label = QLabel("Saved without a due date.")
+        self.preview_label.setAccessibleName("Reminder preview")
         self.preview_label.setObjectName("previewMuted")
         self.preview_label.setWordWrap(True)
         self.preview_label.setMinimumHeight(QFontMetrics(self.preview_label.font()).height() * 2 + 4)
@@ -1194,6 +1199,7 @@ class ChooseDateDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(540)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.setAccessibleName("Choose Date")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
@@ -1214,6 +1220,8 @@ class ChooseDateDialog(QDialog):
         outer.addWidget(hint)
 
         self.entry = QLineEdit(self)
+        self.entry.setAccessibleName("Date and time")
+        self.entry.setAccessibleDescription("Enter a date and optional time for the reminder.")
         default_val = (
             (datetime.now().date() + timedelta(days=1)).strftime("%Y-%m-%d")
             + f" {self.fallback_time.strftime('%H:%M')}"
@@ -1222,6 +1230,7 @@ class ChooseDateDialog(QDialog):
         outer.addWidget(self.entry)
 
         self.preview_label = QLabel("")
+        self.preview_label.setAccessibleName("Reschedule preview")
         self.preview_label.setObjectName("previewOk")
         self.preview_label.setWordWrap(True)
         outer.addWidget(self.preview_label)
@@ -1236,6 +1245,7 @@ class ChooseDateDialog(QDialog):
             ("In 2 Weeks", "in 2 weeks"),
         ):
             chip = make_button(label, "chip", self)
+            chip.setAccessibleName(f"Use preset: {label}")
             chip.clicked.connect(lambda _checked=False, v=expr: self._set_expr(v))
             presets.addWidget(chip)
         presets.addStretch(1)
@@ -1244,9 +1254,11 @@ class ChooseDateDialog(QDialog):
         btns = QHBoxLayout()
         btns.addStretch(1)
         cancel_btn = make_button("Cancel", "", self)
+        cancel_btn.setAccessibleName("Cancel")
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
         self.ok_btn = make_button("Reschedule", "primary", self)
+        self.ok_btn.setAccessibleName("Reschedule reminder")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self._confirm)
         btns.addWidget(self.ok_btn)
@@ -1311,6 +1323,7 @@ class EditEntryDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(560)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.setAccessibleName("Edit Entry")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
@@ -1320,6 +1333,7 @@ class EditEntryDialog(QDialog):
         text_lbl.setObjectName("sectionTitle")
         outer.addWidget(text_lbl)
         self.title_entry = QLineEdit(self)
+        self.title_entry.setAccessibleName("Reminder text")
         self.title_entry.setText(row["title"])
         outer.addWidget(self.title_entry)
 
@@ -1338,6 +1352,8 @@ class EditEntryDialog(QDialog):
         sched_row = QHBoxLayout()
         sched_row.setSpacing(8)
         self.sched_entry = QLineEdit(self)
+        self.sched_entry.setAccessibleName("Schedule")
+        self.sched_entry.setAccessibleDescription("Optional date, time, or recurring schedule.")
         if self.orig_rule is not None and self.orig_due is not None:
             initial_sched = f"{self.orig_due.strftime('%Y-%m-%d %H:%M')} · {self.orig_rule.describe()}"
         elif self.orig_due is not None:
@@ -1348,11 +1364,13 @@ class EditEntryDialog(QDialog):
         self.sched_entry.setText(initial_sched)
         sched_row.addWidget(self.sched_entry, 1)
         clear_btn = make_button("Clear date", "", self)
+        clear_btn.setAccessibleName("Clear schedule")
         clear_btn.clicked.connect(lambda: self.sched_entry.setText(""))
         sched_row.addWidget(clear_btn)
         outer.addLayout(sched_row)
 
         self.preview_label = QLabel("")
+        self.preview_label.setAccessibleName("Schedule preview")
         self.preview_label.setObjectName("previewOk")
         self.preview_label.setWordWrap(True)
         outer.addWidget(self.preview_label)
@@ -1360,9 +1378,11 @@ class EditEntryDialog(QDialog):
         btns = QHBoxLayout()
         btns.addStretch(1)
         cancel_btn = make_button("Cancel", "", self)
+        cancel_btn.setAccessibleName("Cancel")
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
         self.ok_btn = make_button("Save", "primary", self)
+        self.ok_btn.setAccessibleName("Save changes")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self._save)
         btns.addWidget(self.ok_btn)
@@ -1474,6 +1494,7 @@ class ToastWindow(QWidget):
         self.action_button: Optional[QPushButton] = None
         if action_text and on_action is not None:
             action_btn = QPushButton(action_text, card)
+            action_btn.setAccessibleName(action_text)
             action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             action_btn.setStyleSheet(
                 "QPushButton { background: #2D3B4B; color: #FFFFFF; border: 1px solid #4A5D73;"
@@ -1617,6 +1638,67 @@ def _current_screen_geometries() -> list[QRect]:
     return rects
 
 
+def clamp_rect_to_screen(
+    rect: QRect,
+    screen_rect: QRect,
+    min_width: int = 0,
+    min_height: int = 0,
+    margin: int = 0,
+) -> QRect:
+    """Clamp a window rect (position and size) to fit fully inside one available screen area.
+
+    Oversized windows shrink to the available area (minus ``margin`` on each edge) and
+    off-screen positions are pulled back inside, including negative multi-monitor origins.
+    """
+    if not screen_rect.isValid() or screen_rect.isEmpty():
+        return QRect(rect)
+    avail = screen_rect.adjusted(margin, margin, -margin, -margin)
+    if avail.width() <= 0 or avail.height() <= 0:
+        avail = screen_rect
+    max_w = max(1, avail.width())
+    max_h = max(1, avail.height())
+    req_w = int(rect.width()) if rect is not None else 0
+    req_h = int(rect.height()) if rect is not None else 0
+    if req_w <= 0:
+        req_w = min(max_w, max(int(min_width), 1))
+    if req_h <= 0:
+        req_h = min(max_h, max(int(min_height), 1))
+    width = min(max(req_w, min(int(min_width), max_w)), max_w)
+    height = min(max(req_h, min(int(min_height), max_h)), max_h)
+    x = min(max(int(rect.x()) if rect is not None else avail.x(), avail.x()), avail.x() + max_w - width)
+    y = min(max(int(rect.y()) if rect is not None else avail.y(), avail.y()), avail.y() + max_h - height)
+    return QRect(x, y, width, height)
+
+
+def screen_rect_for_point(point: Optional[QPoint], screens: Optional[list[QRect]] = None) -> QRect:
+    """Return the available rect containing ``point`` (cursor monitor), falling back to primary."""
+    screen_rects = list(screens) if screens is not None else _current_screen_geometries()
+    screen_rects = [r for r in screen_rects if r.isValid() and not r.isEmpty()]
+    if not screen_rects:
+        return QRect()
+    if point is not None:
+        px, py = int(point.x()), int(point.y())
+        for rect in screen_rects:
+            if rect.contains(px, py):
+                return rect
+    return screen_rects[0]
+
+
+def clamp_rect_to_monitor(
+    rect: QRect,
+    point: Optional[QPoint] = None,
+    screens: Optional[list[QRect]] = None,
+    min_width: int = 0,
+    min_height: int = 0,
+    margin: int = 0,
+) -> QRect:
+    """Clamp a window rect to the monitor containing ``point`` (or the primary monitor)."""
+    target = screen_rect_for_point(point, screens)
+    if not target.isValid() or target.isEmpty():
+        return QRect(rect)
+    return clamp_rect_to_screen(rect, target, min_width=min_width, min_height=min_height, margin=margin)
+
+
 def clamp_list_window_geometry(rect: Optional[QRect], screens: Optional[list[QRect]] = None) -> QRect:
     """Keep a restored rect on a current screen, or fall back to 780x620 centered."""
     screen_rects = list(screens) if screens is not None else _current_screen_geometries()
@@ -1638,13 +1720,12 @@ def clamp_list_window_geometry(rect: Optional[QRect], screens: Optional[list[QRe
     if best_screen is None:
         return _centered_list_window_rect(primary)
 
-    screen_w = max(1, best_screen.width())
-    screen_h = max(1, best_screen.height())
-    width = min(max(int(rect.width()), LIST_WINDOW_MIN_WIDTH), screen_w)
-    height = min(max(int(rect.height()), LIST_WINDOW_MIN_HEIGHT), screen_h)
-    x = min(max(int(rect.x()), best_screen.x()), best_screen.x() + screen_w - width)
-    y = min(max(int(rect.y()), best_screen.y()), best_screen.y() + screen_h - height)
-    return QRect(x, y, width, height)
+    return clamp_rect_to_screen(
+        rect,
+        best_screen,
+        min_width=LIST_WINDOW_MIN_WIDTH,
+        min_height=LIST_WINDOW_MIN_HEIGHT,
+    )
 
 
 def restore_list_window_geometry(path: Path, screens: Optional[list[QRect]] = None) -> QRect:
@@ -2077,29 +2158,35 @@ class QuickRemindApp(QObject):
         menu = QMenu()
         self._tray_menu = menu
         open_action = QAction("Open Reminders", menu)
+        open_action.setToolTip("Open the reminder list")
         open_action.triggered.connect(self.show_list_window)
         menu.addAction(open_action)
         menu.setDefaultAction(open_action)
 
         capture_action = QAction("Quick Capture   (Ctrl+Alt+Space)", menu)
+        capture_action.setToolTip("Open Quick Capture to add a reminder")
         capture_action.triggered.connect(self.show_capture)
         menu.addAction(capture_action)
         menu.addSeparator()
 
         self._pause_1h_action = QAction("Pause reminders for 1 hour", menu)
+        self._pause_1h_action.setToolTip("Pause all due reminder popups for one hour")
         self._pause_1h_action.triggered.connect(lambda _checked=False: self.pause_reminders_for_one_hour())
         menu.addAction(self._pause_1h_action)
 
         self._pause_tomorrow_action = QAction("Pause until tomorrow (9:00 AM)", menu)
+        self._pause_tomorrow_action.setToolTip("Pause all due reminder popups until tomorrow at 9:00 AM")
         self._pause_tomorrow_action.triggered.connect(lambda _checked=False: self.pause_until_tomorrow())
         menu.addAction(self._pause_tomorrow_action)
 
         self._resume_action = QAction("Resume reminders", menu)
+        self._resume_action.setToolTip("Resume due reminder popups and catch up missed reminders")
         self._resume_action.triggered.connect(lambda _checked=False: self.resume_reminders())
         menu.addAction(self._resume_action)
         menu.addSeparator()
 
         self._start_with_windows_action = QAction("Start with Windows", menu)
+        self._start_with_windows_action.setToolTip("Launch QuickRemind automatically when you sign in to Windows")
         self._start_with_windows_action.setCheckable(True)
         self._start_with_windows_action.setChecked(startup_shortcut_exists(self.startup_dir))
         self._start_with_windows_action.triggered.connect(self._on_start_with_windows_toggled)
@@ -2107,6 +2194,7 @@ class QuickRemindApp(QObject):
         menu.addSeparator()
 
         exit_action = QAction("Exit QuickRemind", menu)
+        exit_action.setToolTip("Exit QuickRemind completely")
         exit_action.triggered.connect(self.exit_app)
         menu.addAction(exit_action)
         menu.aboutToShow.connect(self._refresh_tray_menu_state)
@@ -2336,14 +2424,16 @@ class QuickRemindApp(QObject):
         win.openListRequested.connect(self._open_list_from_capture)
         win.destroyed.connect(self._on_capture_destroyed)
 
-        # Position on the monitor where the mouse cursor currently is
+        # Position on the monitor where the mouse cursor currently is, clamped to fit fully.
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         win.adjustSize()
         if screen is not None:
             geo = screen.availableGeometry()
-            x = geo.x() + (geo.width() - win.width()) // 2
+            w, h = win.width(), win.height()
+            x = geo.x() + (geo.width() - w) // 2
             y = geo.y() + int(geo.height() * 0.18)
-            win.move(max(geo.x() + 8, x), max(geo.y() + 8, y))
+            clamped = clamp_rect_to_screen(QRect(x, y, w, h), geo, margin=8)
+            win.setGeometry(clamped)
         win.show()
         win.raise_()
         win.grab_keyboard_focus()
@@ -2451,6 +2541,7 @@ class QuickRemindApp(QObject):
         header.addWidget(self.due_header_label)
         header.addStretch(1)
         open_list_btn = make_button("Open List", "rowAction", win)
+        open_list_btn.setAccessibleName("Open reminder list")
         open_list_btn.clicked.connect(self.show_list_window)
         header.addWidget(open_list_btn)
         self.due_root_layout.addLayout(header)
@@ -2473,6 +2564,7 @@ class QuickRemindApp(QObject):
         footer.addWidget(footer_note)
         footer.addStretch(1)
         close_btn = make_button("Close", "rowAction", win)
+        close_btn.setAccessibleName("Close due reminder popup")
         close_btn.clicked.connect(self._user_dismiss_due_popup)
         footer.addWidget(close_btn)
         self.due_root_layout.addLayout(footer)
@@ -2498,16 +2590,20 @@ class QuickRemindApp(QObject):
         for row in rows:
             self.due_cards_layout.addWidget(self._build_due_card(row, now))
 
-        # Size the popup generously so every action button is always visible
+        # Size the popup generously so every action button is always visible, clamped to the cursor monitor.
         card_height = 128
         target_h = min(640, 132 + count * card_height)
-        self.due_window.resize(max(700, self.due_window.width()), max(250, target_h))
+        w = max(700, self.due_window.width())
+        h = max(250, target_h)
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is not None:
             geo = screen.availableGeometry()
-            x = geo.x() + geo.width() - self.due_window.width() - 22
+            x = geo.x() + geo.width() - w - 22
             y = geo.y() + 28
-            self.due_window.move(max(geo.x() + 8, x), max(geo.y() + 8, y))
+            clamped = clamp_rect_to_screen(QRect(x, y, w, h), geo, margin=8)
+            self.due_window.setGeometry(clamped)
+        else:
+            self.due_window.resize(w, h)
 
     def _build_due_card(self, row, now: datetime) -> QWidget:
         rid = int(row["id"])
@@ -2549,18 +2645,23 @@ class QuickRemindApp(QObject):
         actions.setSpacing(6)
 
         done_btn = make_button("Done", "primary", card)
+        done_btn.setAccessibleName(f"Done: {row['title']}")
         done_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "done"))
         actions.addWidget(done_btn)
 
         tomorrow_btn = make_button("Tomorrow", "", card)
+        tomorrow_btn.setAccessibleName(f"Tomorrow: {row['title']}")
         tomorrow_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "tomorrow"))
         actions.addWidget(tomorrow_btn)
 
         next_week_btn = make_button("Next Week", "", card)
+        next_week_btn.setAccessibleName(f"Next Week: {row['title']}")
         next_week_btn.clicked.connect(lambda _c=False, i=rid: self._handle_due_action(i, "next_week"))
         actions.addWidget(next_week_btn)
 
         snooze_btn = make_button("Snooze", "", card)
+        snooze_btn.setAccessibleName(f"Snooze options: {row['title']}")
+        snooze_btn.setToolTip("Snooze for a preset duration")
         snooze_menu = QMenu(snooze_btn)
         snooze_menu.setObjectName("dueSnoozeMenu")
         for label, preset in (
@@ -2569,6 +2670,7 @@ class QuickRemindApp(QObject):
             ("This Evening", "this_evening"),
         ):
             menu_action = snooze_menu.addAction(label)
+            menu_action.setToolTip(f"Snooze for {label.lower()}")
             menu_action.triggered.connect(
                 lambda _checked=False, i=rid, p=preset: self._handle_due_action(i, p)
             )
@@ -2576,6 +2678,7 @@ class QuickRemindApp(QObject):
         actions.addWidget(snooze_btn)
 
         choose_btn = make_button("Choose Date…", "", card)
+        choose_btn.setAccessibleName(f"Choose Date: {row['title']}")
         choose_btn.clicked.connect(lambda _c=False, r=row: self._choose_date_from_due(r))
         actions.addWidget(choose_btn)
 
@@ -2699,6 +2802,7 @@ class QuickRemindApp(QObject):
         title_row.addStretch(1)
 
         self.show_completed_checkbox = QCheckBox("Show completed", top)
+        self.show_completed_checkbox.setAccessibleName("Show completed entries")
         self.show_completed_checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
         self.show_completed_checkbox.toggled.connect(lambda _checked: self.refresh_list_window())
         title_row.addWidget(self.show_completed_checkbox)
@@ -2716,8 +2820,10 @@ class QuickRemindApp(QObject):
             placeholder="Add a reminder or note…  e.g. Call dentist in 2 weeks",
             font_size=FONT_SIZE_BODY,
         )
+        self.list_add_input.setAccessibleName("Add reminder input")
         add_row.addWidget(self.list_add_input, 1)
         self.list_add_btn = make_button("Add", "primary", add_frame)
+        self.list_add_btn.setAccessibleName("Add reminder to list")
         self.list_add_btn.setMinimumHeight(38)
         self.list_add_btn.setMinimumWidth(70)
         self.list_add_btn.clicked.connect(self._add_from_list_window)
@@ -2934,6 +3040,7 @@ class QuickRemindApp(QObject):
                 clear_btn = make_button("Clear completed", "rowAction", header_row)
                 clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 clear_btn.setAccessibleName("Clear completed entries")
+                clear_btn.setToolTip("Permanently remove completed entries")
                 clear_btn.clicked.connect(lambda _checked=False: self._clear_completed_from_list())
                 header_lay.addWidget(clear_btn)
                 self.list_cards_layout.addWidget(header_row)
@@ -3036,26 +3143,32 @@ class QuickRemindApp(QObject):
         btn_col.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         reveal_buttons: list[QWidget] = []
+        row_title = row["title"]
         if completed:
             undo_btn = make_button("Undo", "rowAction", card)
+            undo_btn.setAccessibleName(f"Undo completed: {row_title}")
             undo_btn.clicked.connect(lambda _c=False, i=rid: self._uncomplete_from_list(i))
             btn_col.addWidget(undo_btn)
         else:
             done_btn = make_button(
                 "Done", "primaryCompact" if is_overdue else "rowAction", card
             )
+            done_btn.setAccessibleName(f"Done: {row_title}")
             done_btn.clicked.connect(lambda _c=False, i=rid: self._complete_from_list(i))
             btn_col.addWidget(done_btn)
 
             tomorrow_btn = make_button("Tomorrow", "rowAction", card)
+            tomorrow_btn.setAccessibleName(f"Tomorrow: {row_title}")
             tomorrow_btn.clicked.connect(lambda _c=False, i=rid: self._reschedule_from_list(i, "tomorrow"))
             btn_col.addWidget(tomorrow_btn)
 
             date_btn = make_button("Date…", "rowAction", card)
+            date_btn.setAccessibleName(f"Choose date: {row_title}")
             date_btn.clicked.connect(lambda _c=False, r=row: self._choose_date_from_list(r))
             btn_col.addWidget(date_btn)
 
             edit_btn = make_button("Edit", "rowAction", card)
+            edit_btn.setAccessibleName(f"Edit: {row_title}")
             edit_btn.clicked.connect(lambda _c=False, r=row: self._edit_from_list(r))
             btn_col.addWidget(edit_btn)
 
@@ -3063,6 +3176,7 @@ class QuickRemindApp(QObject):
             reveal_buttons = [tomorrow_btn, date_btn, edit_btn]
 
         delete_btn = make_button("Delete", "dangerCompact", card)
+        delete_btn.setAccessibleName(f"Delete: {row_title}")
         delete_btn.clicked.connect(lambda _c=False, r=row: self._delete_from_list(r))
         btn_col.addWidget(delete_btn)
         if reveal_buttons:

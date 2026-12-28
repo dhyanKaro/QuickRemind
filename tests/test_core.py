@@ -1261,6 +1261,63 @@ class ListWindowGeometryTests(unittest.TestCase):
             app.QRect(2100, 100, 800, 600).getRect(),
         )
 
+    def test_clamp_rect_helpers_handle_multi_monitor_negative_and_oversized(self) -> None:
+        primary = app.QRect(0, 0, 1920, 1040)
+        secondary = app.QRect(1920, 0, 1280, 1024)
+        left = app.QRect(-1920, -120, 1920, 1040)
+        screens = [primary, secondary, left]
+
+        # Cursor/point selects the monitor containing it; unknown points fall back to primary.
+        self.assertEqual(
+            app.screen_rect_for_point(app.QPoint(2100, 100), screens).getRect(), secondary.getRect()
+        )
+        self.assertEqual(
+            app.screen_rect_for_point(app.QPoint(-100, 50), screens).getRect(), left.getRect()
+        )
+        self.assertEqual(
+            app.screen_rect_for_point(app.QPoint(99999, 99999), screens).getRect(), primary.getRect()
+        )
+        self.assertEqual(app.screen_rect_for_point(app.QPoint(0, 0), []).getRect(), app.QRect().getRect())
+
+        # Rect fully inside a monitor stays put.
+        inside = app.QRect(-1800, -100, 700, 500)
+        self.assertEqual(
+            app.clamp_rect_to_monitor(inside, app.QPoint(-100, 50), screens).getRect(),
+            inside.getRect(),
+        )
+
+        # Rect hanging off a negative-origin monitor is pulled fully inside (with margin).
+        clamped = app.clamp_rect_to_monitor(
+            app.QRect(-2500, -400, 900, 600), app.QPoint(-1500, 100), screens, margin=8
+        )
+        self.assertEqual(
+            clamped.getRect(),
+            app.QRect(left.x() + 8, left.y() + 8, 900, 600).getRect(),
+        )
+        self.assertTrue((left.adjusted(8, 8, -8, -8)).contains(clamped))
+
+        # Oversized window shrinks to the available area of the cursor monitor.
+        oversized = app.clamp_rect_to_monitor(
+            app.QRect(-100, -100, 5000, 4000), app.QPoint(-100, 50), screens, margin=8
+        )
+        self.assertEqual(
+            oversized.getRect(),
+            app.QRect(left.x() + 8, left.y() + 8, left.width() - 16, left.height() - 16).getRect(),
+        )
+
+        # Minimum sizes are respected when they fit, and capped at the monitor size.
+        tiny = app.clamp_rect_to_screen(
+            app.QRect(5000, 5000, 100, 50), primary, min_width=700, min_height=250, margin=8
+        )
+        self.assertEqual(tiny.getRect(), app.QRect(primary.width() - 8 - 700, primary.height() - 8 - 250, 700, 250).getRect())
+        capped = app.clamp_rect_to_screen(
+            app.QRect(0, 0, 100, 50), app.QRect(0, 0, 500, 400), min_width=700, min_height=500
+        )
+        self.assertEqual(capped.getRect(), app.QRect(0, 0, 500, 400).getRect())
+        # Invalid screen rect is a no-op.
+        same = app.clamp_rect_to_screen(inside, app.QRect())
+        self.assertEqual(same.getRect(), inside.getRect())
+
     def test_restore_uses_default_on_first_run_and_clamps_saved_state(self) -> None:
         screen = app.QRect(0, 0, 1920, 1040)
         with tempfile.TemporaryDirectory() as temp:
@@ -1920,6 +1977,126 @@ class QtUiSmokeTests(unittest.TestCase):
                     qr._undo_delete(token)
                     self.qapp.processEvents()
                     self.assertIsNone(store.get(rid))
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_key_controls_have_accessible_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "a11y.sqlite3", auto_backup=False)
+            pending_id = store.add("Pending a11y entry", due=datetime.now() + timedelta(hours=1))
+            completed_id = store.add("Completed a11y entry")
+            store.complete(completed_id)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                # Tray actions
+                menu = qr._build_tray_menu()
+                tray_actions = [a for a in menu.actions() if not a.isSeparator()]
+                self.assertGreaterEqual(len(tray_actions), 6)
+                for action in tray_actions:
+                    # QAction has no accessibleName in Qt 6; clear text + tooltips serve as its accessible labels.
+                    self.assertTrue(action.text().strip())
+                    self.assertTrue(action.toolTip().strip(), f"Missing tooltip: {action.text()}")
+
+                # Quick capture
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                self.assertTrue(cap.input.accessibleName().strip())
+                self.assertTrue(cap.add_btn.accessibleName().strip())
+                self.assertTrue(cap.preview_label.accessibleName().strip())
+                self.assertTrue(cap.input.accessibleDescription().strip())
+                qr.hide_capture()
+                self.qapp.processEvents()
+
+                # Due popup buttons + snooze menu actions
+                store.reschedule(pending_id, datetime.now() - timedelta(minutes=5))
+                qr.present_due_reminders(store.due_for_alert(datetime.now(), catch_up=True))
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.due_window)
+                due_buttons = qr.due_window.findChildren(app.QPushButton)
+                for btn in due_buttons:
+                    self.assertTrue(btn.accessibleName().strip(), f"Missing a11y name: {btn.text()}")
+                snooze_btn = next(b for b in due_buttons if b.text() == "Snooze")
+                for action in snooze_btn.menu().actions():
+                    self.assertTrue(action.text().strip())
+                    self.assertTrue(action.toolTip().strip())
+                # Popup fits fully inside the available screen geometry.
+                self.assertTrue(
+                    app._current_screen_geometries()[0].contains(qr.due_window.geometry()),
+                    f"Due popup outside screen: {qr.due_window.geometry()}",
+                )
+                qr._user_dismiss_due_popup()
+                self.qapp.processEvents()
+
+                # List window controls and row action buttons
+                qr.show_list_window()
+                qr.show_completed_checkbox.setChecked(True)
+                self.qapp.processEvents()
+                for widget in (
+                    qr.list_add_input,
+                    qr.list_add_btn,
+                    qr.show_completed_checkbox,
+                ):
+                    self.assertTrue(widget.accessibleName().strip())
+                cards = [
+                    qr.list_cards_layout.itemAt(i).widget()
+                    for i in range(qr.list_cards_layout.count())
+                    if isinstance(qr.list_cards_layout.itemAt(i).widget(), app.ListCard)
+                ]
+                self.assertGreaterEqual(len(cards), 2)
+                for card in cards:
+                    for btn in card.findChildren(app.QPushButton):
+                        self.assertTrue(
+                            btn.accessibleName().strip(), f"Missing a11y name: {btn.text()}"
+                        )
+                clear_btn = next(
+                    b
+                    for i in range(qr.list_cards_layout.count())
+                    for b in (
+                        qr.list_cards_layout.itemAt(i).widget().findChildren(app.QPushButton)
+                        if qr.list_cards_layout.itemAt(i).widget() is not None
+                        else []
+                    )
+                    if b.text() == "Clear completed"
+                )
+                self.assertTrue(clear_btn.accessibleName().strip())
+
+                # Capture window stays inside the current screen's available geometry.
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                self.assertTrue(
+                    app._current_screen_geometries()[0].contains(cap.geometry()),
+                    f"Capture outside screen: {cap.geometry()}",
+                )
+                qr.hide_capture()
+                self.qapp.processEvents()
+
+                # Dialogs: inputs and buttons
+                row = {
+                    "title": "Dialog a11y",
+                    "due_at": (datetime.now() + timedelta(days=1)).isoformat(),
+                    "recurrence": None,
+                }
+                choose = app.ChooseDateDialog(None, row, lambda _dt: None)
+                try:
+                    self.assertTrue(choose.entry.accessibleName().strip())
+                    self.assertTrue(choose.ok_btn.accessibleName().strip())
+                    for btn in choose.findChildren(app.QPushButton):
+                        self.assertTrue(btn.accessibleName().strip())
+                finally:
+                    choose.deleteLater()
+                    self.qapp.processEvents()
+                edit = app.EditEntryDialog(None, row, lambda *_args: None)
+                try:
+                    self.assertTrue(edit.title_entry.accessibleName().strip())
+                    self.assertTrue(edit.sched_entry.accessibleName().strip())
+                    for btn in edit.findChildren(app.QPushButton):
+                        self.assertTrue(btn.accessibleName().strip())
+                finally:
+                    edit.deleteLater()
+                    self.qapp.processEvents()
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

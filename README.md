@@ -10,7 +10,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ## Features
 
-- **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`.
+- **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`. It opens on the monitor where the cursor is and is clamped to fit fully inside that monitor's available area, including high-DPI and mixed-DPI multi-monitor setups.
 - **Local natural-language date & recurrence parsing**: Understands relative dates, calendar dates, times of day, and recurring schedules 100% locally without sending text to external APIs:
   - *Relative:* `Call John in 10 days`, `Dentist after two weeks`, `Check oven in 10 minutes`, `In 6 months replace filter`, `Book the trip next year`, `Call mom in an hour and a half`, `Call mom 2 hours from now`
   - *Calendar:* `Renew passport December 3rd`, `December 3rd, 2027`, `12/03/2027`, `2027-01-12`, `Tomorrow`, `Next Friday`, `Pay bill on the 15th`, `Review budget end of month`
@@ -24,6 +24,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - **Snooze** (opens a small menu with **10 Minutes**, **1 Hour**, and **This Evening**; This Evening means today at 6:00 PM, or tomorrow at 9:00 AM if 6:00 PM has already passed)
   - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets; past times are rejected with a “That time has already passed.” hint)
   - Overdue popup and list cards show how long an entry has been overdue (for example `Overdue · 2h 15m · Today · 2:00 PM`), while non-overdue entries keep their `Due …` wording.
+  - The popup opens on the cursor's monitor and is clamped so the whole window and all five action buttons stay inside that monitor's available area.
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Pause reminders when you need quiet**: Right-click the tray icon to choose **Pause reminders for 1 hour**, **Pause until tomorrow (9:00 AM)**, or **Resume reminders** (enabled only while paused). The pause end time is persisted in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` so it survives restarts, and the tray tooltip and menu reflect the paused state. While paused, due popups are suppressed and overdue entries stay pending in the list. When the pause expires or you resume, a single catch-up pass shows any missed reminders once without duplicates.
@@ -32,6 +33,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **Starts quietly in the tray after the first run**: The very first launch opens the reminder list so new users can see where everything lives; every later launch (including Windows startup) starts minimized to the system tray, ready for `Ctrl + Alt + Space` or a click on the tray icon. Passing `--list` or `--capture` still opens that window immediately on any launch.
 - **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
 - **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Subtle non-interactive section headers (`Overdue`, `Today`, `Tomorrow`, `Upcoming`, `No date`) group the same single list, appearing only when that group has entries while `Recently completed` keeps its existing section. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Focus a card and press `Delete` (or click **Delete**) to remove it immediately; a toast with an **Undo** button appears for about 6 seconds and restores the exact entry if clicked. After adding an entry, keyboard focus stays in the quick-add bar so you can type the next one right away. When **Show completed** is checked and completed entries exist, a compact **Clear completed** button appears next to the **Recently completed** header; after a Yes/No confirmation it permanently deletes only completed entries (pending and recurring reminders are never touched) and hides itself when nothing remains. Each row shows **Done** and **Delete**; hover a row (or Tab to it) to reveal **Tomorrow**, **Date…**, and **Edit**. Window resizing is smooth, preview hints wrap cleanly, and controls use a flat Windows 11-style look with the bundled Inter font. The list window remembers its size and position across launches (saved to `%LOCALAPPDATA%\QuickRemind\list_window_state.json`); if a saved position is off-screen after a monitor change it is clamped back on-screen or resets to a centered 780x620 window, while a first launch keeps the default size. Only the main list window is remembered.
+- **Accessible controls**: Key inputs, buttons, checkboxes, dialogs, and row actions expose screen-reader names (with helpful tooltips on tray and icon-style actions) so the capture bar and reminder list work with assistive technology.
 - **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades, a rotating daily backup in `%LOCALAPPDATA%\QuickRemind\backups\` (last 7 kept), and a single-instance guard.
 
 ---
@@ -81,6 +83,18 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **"On the Nth"** (e.g. `on the 15th`) selects the next future occurrence of that day of the month; if this month's day has already passed (or the month has no such day), it moves to the next month that has it.
 - **"End of month"** means the last day of the current month; if that day's time has already passed, it means the last day of next month.
 - **Numeric slash dates** (`12/03/2027` or `12/03`) use `MM/DD/YYYY` (`MM/DD`) format.
+
+---
+
+## Manual Verification (High DPI & Multi-Monitor)
+
+Window clamping and scaling are pure-logic tested, but also check these on real displays after UI changes:
+
+1. **150% and 200% display scaling (single monitor):** set Windows *Settings → System → Display → Scale* to 150%, then 200%. Press `Ctrl + Alt + Space` and confirm the capture card is fully visible (Add button and preview inside the screen) and text/preview stay readable. Trigger an overdue reminder and confirm the due popup fits fully inside the work area with all five actions on one row.
+2. **Mixed-DPI multi-monitor:** connect a secondary monitor (for example 100% and 150%, or landscape + portrait). Move the mouse onto the secondary monitor, press `Ctrl + Alt + Space`, and confirm the capture bar opens on that monitor and fits inside it. Drag nothing — move the mouse to the other monitor, trigger an overdue reminder, and confirm the popup appears on the cursor's monitor and stays fully on-screen.
+3. **Negative/offset monitor layouts:** arrange a monitor to the left of or above the primary display (Windows gives it negative coordinates). Repeat step 2; both the capture bar and due popup should stay fully inside the correct monitor.
+4. **List window restore:** resize/move the main list on one monitor, close it, change the monitor layout or scaling, and reopen it. It should clamp back on-screen (or fall back to the centered 780x620 default) rather than opening off-screen.
+5. **Accessibility spot-check:** enable Windows Narrator (or Inspect.exe) and Tab through Quick Capture, the due popup, the list header/rows, and both dialogs; controls should announce their names (for example "Quick capture input", "Add reminder", "Show completed entries").
 
 ---
 
