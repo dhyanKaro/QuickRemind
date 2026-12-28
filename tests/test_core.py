@@ -1090,6 +1090,155 @@ class LocalTimeAndDstTests(unittest.TestCase):
                 store.close()
 
 
+class ConfigAndDefaultTimeTests(unittest.TestCase):
+    def test_missing_config_uses_defaults_silently(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(core, "log_error") as log_mock:
+                cfg = core.load_config(Path(temp) / "missing.json")
+            self.assertEqual(cfg.hotkey_modifiers, ("ctrl", "alt"))
+            self.assertEqual(cfg.hotkey_key, "Space")
+            self.assertEqual(cfg.default_time, time(9, 0))
+            self.assertEqual(log_mock.call_count, 0)
+
+    def test_valid_config_loads_normalized_hotkey_and_default_time(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            path.write_text(
+                '{"hotkey": {"modifiers": ["Shift", "win", "CTRL", "shift"], "key": "f9"}, '
+                '"default_time": "07:45"}',
+                encoding="utf-8",
+            )
+            with mock.patch.object(core, "log_error") as log_mock:
+                cfg = core.load_config(path)
+            self.assertEqual(cfg.hotkey_modifiers, ("shift", "win", "ctrl"))
+            self.assertEqual(cfg.hotkey_key, "F9")
+            self.assertEqual(cfg.default_time, time(7, 45))
+            self.assertEqual(log_mock.call_count, 0)
+            # Empty modifier subset and letter/digit keys are valid too.
+            for modifiers, key, expected_key in (([], "a", "A"), (["alt"], "0", "0"), (["ctrl"], "F24", "F24")):
+                path.write_text(
+                    f'{{"hotkey": {{"modifiers": {core.json.dumps(modifiers)}, "key": "{key}"}}}}',
+                    encoding="utf-8",
+                )
+                cfg = core.load_config(path)
+                self.assertEqual(list(cfg.hotkey_modifiers), modifiers)
+                self.assertEqual(cfg.hotkey_key, expected_key)
+
+    def test_invalid_json_or_non_object_falls_back_with_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            for text in ("{not json", "[1, 2, 3]", '"just a string"'):
+                path.write_text(text, encoding="utf-8")
+                with mock.patch.object(core, "log_error") as log_mock:
+                    cfg = core.load_config(path)
+                self.assertEqual(cfg, core.AppConfig())
+                self.assertEqual(log_mock.call_count, 1)
+
+    def test_invalid_hotkey_fields_fall_back_while_other_fields_load(self) -> None:
+        bad_hotkeys = [
+            {"modifiers": ["ctrl"], "key": "Enter"},
+            {"modifiers": ["ctrl"], "key": "F25"},
+            {"modifiers": ["ctrl", "meta"], "key": "Space"},
+            {"modifiers": "ctrl", "key": "Space"},
+            {"key": "Space"},
+            {"modifiers": ["ctrl"]},
+            "ctrl+alt+space",
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            for bad in bad_hotkeys:
+                path.write_text(
+                    core.json.dumps({"hotkey": bad, "default_time": "08:15"}),
+                    encoding="utf-8",
+                )
+                with mock.patch.object(core, "log_error") as log_mock:
+                    cfg = core.load_config(path)
+                self.assertEqual(cfg.hotkey_modifiers, ("ctrl", "alt"))
+                self.assertEqual(cfg.hotkey_key, "Space")
+                self.assertEqual(cfg.default_time, time(8, 15))
+                self.assertEqual(log_mock.call_count, 1, f"no warning for {bad}")
+
+    def test_invalid_default_time_falls_back_with_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            for bad in ("25:00", "9:00", "09:60", "noon", 930, None):
+                path.write_text(core.json.dumps({"default_time": bad}), encoding="utf-8")
+                with mock.patch.object(core, "log_error") as log_mock:
+                    cfg = core.load_config(path)
+                self.assertEqual(cfg.default_time, time(9, 0))
+                self.assertEqual(log_mock.call_count, 1)
+
+    def test_hotkey_modifier_and_virtual_key_mapping(self) -> None:
+        self.assertEqual(
+            app.hotkey_modifier_flags(["ctrl", "alt"]),
+            app.MOD_CONTROL | app.MOD_ALT | app.MOD_NOREPEAT,
+        )
+        self.assertEqual(
+            app.hotkey_modifier_flags(["shift", "win"]),
+            app.MOD_SHIFT | app.MOD_WIN | app.MOD_NOREPEAT,
+        )
+        self.assertEqual(app.hotkey_modifier_flags([]), app.MOD_NOREPEAT)
+        self.assertEqual(app.hotkey_virtual_key("Space"), 0x20)
+        self.assertEqual(app.hotkey_virtual_key("F1"), 0x70)
+        self.assertEqual(app.hotkey_virtual_key("F12"), 0x7B)
+        self.assertEqual(app.hotkey_virtual_key("F24"), 0x87)
+        self.assertEqual(app.hotkey_virtual_key("A"), 0x41)
+        self.assertEqual(app.hotkey_virtual_key("z"), 0x5A)
+        self.assertEqual(app.hotkey_virtual_key("0"), 0x30)
+        self.assertEqual(app.hotkey_virtual_key("9"), 0x39)
+        self.assertEqual(app.format_hotkey_label(["ctrl", "alt"], "Space"), "Ctrl+Alt+Space")
+        self.assertEqual(app.format_hotkey_label(["shift", "win"], "F9"), "Shift+Win+F9")
+
+    def test_parse_entry_and_parse_date_input_use_configured_default_time(self) -> None:
+        now = datetime(2026, 12, 27, 16, 0, 0)
+        seven_thirty = time(7, 30)
+        self.assertEqual(
+            core.parse_entry("Pay rent tomorrow", now, default_time=seven_thirty).due_at,
+            datetime(2026, 12, 28, 7, 30, 0),
+        )
+        recurring = core.parse_entry(
+            "Review goals every Monday", now, default_time=seven_thirty
+        )
+        self.assertEqual(recurring.due_at, datetime(2026, 12, 28, 7, 30, 0))
+        self.assertEqual(recurring.recurrence.time_str, "07:30")
+        self.assertEqual(
+            core.parse_entry("Pay bill on the 15th", now, default_time=seven_thirty).due_at,
+            datetime(2027, 1, 15, 7, 30, 0),
+        )
+        self.assertEqual(
+            core.parse_entry(
+                "Submit renewal 12/03/2027", now, default_time=seven_thirty
+            ).due_at,
+            datetime(2027, 12, 3, 7, 30, 0),
+        )
+        # Explicit times still win, and omitting default_time keeps 9:00 AM.
+        self.assertEqual(
+            core.parse_entry(
+                "Pay rent tomorrow at 6pm", now, default_time=seven_thirty
+            ).due_at,
+            datetime(2026, 12, 28, 18, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Pay rent tomorrow", now).due_at,
+            datetime(2026, 12, 28, 9, 0, 0),
+        )
+        # Date-only dialog input uses default_time unless an explicit fallback is passed.
+        self.assertEqual(
+            core.parse_date_input("tomorrow", now=now, default_time=time(6, 15)),
+            datetime(2026, 12, 28, 6, 15, 0),
+        )
+        self.assertEqual(
+            core.parse_date_input(
+                "tomorrow", now=now, fallback_time=time(14, 0), default_time=time(6, 15)
+            ),
+            datetime(2026, 12, 28, 14, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_date_input("2027-01-15", now=now, default_time=time(6, 15)),
+            datetime(2027, 1, 15, 6, 15, 0),
+        )
+
+
 class LogRotationTests(unittest.TestCase):
     def test_appends_without_rotating_below_threshold(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -2101,6 +2250,52 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_app_uses_configured_hotkey_label_and_default_time(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            cfg_path = Path(temp) / "config.json"
+            cfg_path.write_text(
+                '{"hotkey": {"modifiers": ["ctrl", "shift"], "key": "K"}, '
+                '"default_time": "06:30"}',
+                encoding="utf-8",
+            )
+            store = core.ReminderStore(Path(temp) / "cfg_ui.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(
+                store=store, start_services=False, config_path=cfg_path
+            )
+            try:
+                self.assertEqual(qr.hotkey_label, "Ctrl+Shift+K")
+                self.assertEqual(qr.default_time, time(6, 30))
+                menu = qr._build_tray_menu()
+                capture_action = next(a for a in menu.actions() if "Quick Capture" in a.text())
+                self.assertIn("Ctrl+Shift+K", capture_action.text())
+
+                qr.show_capture()
+                self.qapp.processEvents()
+                cap = qr.capture_window
+                cap.input.setPlainText("Tomorrow standup")
+                self.qapp.processEvents()
+                self.assertIn("6:30 AM", cap.preview_label.text())
+                qr.save_capture()
+                self.qapp.processEvents()
+                saved = store.all_pending()
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(
+                    datetime.fromisoformat(saved[0]["due_at"]).strftime("%H:%M"), "06:30"
+                )
+
+                # Conflict warning names the configured combo, not the hardcoded default.
+                with mock.patch.object(app, "log_error") as log_mock:
+                    qr._show_hotkey_warning()
+                self.assertIn("Ctrl+Shift+K", str(log_mock.call_args.args[0]))
+                box = getattr(qr, "_hotkey_warning_box", None)
+                if box is not None:
+                    self.assertIn("Ctrl+Shift+K", box.text())
+                    box.close()
+                self.qapp.processEvents()
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_bundled_inter_font_is_loaded(self) -> None:
         self.assertTrue(app.FONT_FILE.is_file(), "bundled Inter font asset is missing")
         self.assertEqual(app.load_bundled_font(), "Inter")
@@ -2430,7 +2625,7 @@ class QtUiSmokeTests(unittest.TestCase):
 
     def test_list_scroll_position_preserved_across_row_actions(self) -> None:
         class _FakeEditDialog:
-            def __init__(self, parent, row, on_save):
+            def __init__(self, parent, row, on_save, default_time=None):
                 self.on_save = on_save
 
             def exec(self):

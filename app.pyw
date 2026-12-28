@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -37,6 +38,7 @@ from core import (  # noqa: E402
     classify_due_bucket,
     format_due_datetime,
     format_overdue_duration,
+    load_config,
     log_error,
     parse_date_input,
     parse_entry,
@@ -113,8 +115,54 @@ except Exception as _qt_exc:  # pragma: no cover
 HOTKEY_ID = 0x5142
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 VK_SPACE = 0x20
+
+_HOTKEY_MODIFIER_FLAGS = {
+    "ctrl": MOD_CONTROL,
+    "alt": MOD_ALT,
+    "shift": MOD_SHIFT,
+    "win": MOD_WIN,
+}
+_HOTKEY_MODIFIER_LABELS = {
+    "ctrl": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+    "win": "Win",
+}
+
+
+def hotkey_modifier_flags(modifiers) -> int:
+    """Map config modifier names (ctrl/alt/shift/win) to Win32 MOD_* flags (+ MOD_NOREPEAT)."""
+    flags = MOD_NOREPEAT
+    for name in modifiers or ():
+        flags |= _HOTKEY_MODIFIER_FLAGS.get(str(name).strip().lower(), 0)
+    return flags
+
+
+def hotkey_virtual_key(key_name: str) -> int:
+    """Map a validated config key name (Space, F1-F24, A-Z, 0-9) to its Win32 virtual-key code."""
+    raw = str(key_name).strip()
+    low = raw.lower()
+    if low == "space":
+        return VK_SPACE
+    f_match = re.fullmatch(r"f(?:[1-9]|1\d|2[0-4])", low)
+    if f_match:
+        return 0x70 + int(low[1:]) - 1
+    if len(raw) == 1 and raw.isascii() and raw.isalpha():
+        return ord(raw.upper())
+    if len(raw) == 1 and raw.isascii() and raw.isdigit():
+        return ord(raw)
+    return VK_SPACE
+
+
+def format_hotkey_label(modifiers, key_name: str) -> str:
+    """Human-readable hotkey combo, e.g. 'Ctrl+Alt+Space'."""
+    parts = [_HOTKEY_MODIFIER_LABELS.get(str(m).strip().lower(), str(m)) for m in (modifiers or ())]
+    parts.append(str(key_name))
+    return "+".join(parts)
 
 WM_DESTROY = 0x0002
 WM_QUIT = 0x0012
@@ -952,8 +1000,10 @@ class HighlightedLineEdit(QPlainTextEdit):
         placeholder: str = "",
         font_size: int = FONT_SIZE_BODY,
         parent: Optional[QWidget] = None,
+        default_time=None,
     ):
         super().__init__(parent)
+        self.default_time = default_time
         self.setPlaceholderText(placeholder)
         self.setTabChangesFocus(True)
         self.setWordWrapMode(QTextOption.WrapMode.NoWrap)
@@ -1009,7 +1059,9 @@ class HighlightedLineEdit(QPlainTextEdit):
         spans: tuple[tuple[int, int], ...] = ()
         if text.strip():
             try:
-                spans = parse_entry(text, now=datetime.now()).matched_spans
+                spans = parse_entry(
+                    text, now=datetime.now(), default_time=self.default_time
+                ).matched_spans
             except Exception:
                 spans = ()
         self.matched_spans = spans
@@ -1046,8 +1098,9 @@ class QuickCaptureWindow(QWidget):
     cancelled = Signal()
     openListRequested = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: Optional[QWidget] = None, default_time=None):
         super().__init__(parent)
+        self.default_time = default_time or DEFAULT_REMINDER_TIME
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -1088,6 +1141,7 @@ class QuickCaptureWindow(QWidget):
         self.input = HighlightedLineEdit(
             placeholder="Call the dentist in two weeks, or type a thought…",
             font_size=FONT_SIZE_CAPTURE,
+            default_time=self.default_time,
         )
         self.input.setMinimumWidth(470)
         self.input.setAccessibleName("Quick capture input")
@@ -1125,7 +1179,7 @@ class QuickCaptureWindow(QWidget):
             self._repolish_preview()
             return
         try:
-            parsed = parse_entry(text, now=datetime.now())
+            parsed = parse_entry(text, now=datetime.now(), default_time=self.default_time)
         except Exception as exc:
             self.preview_label.setText(str(exc))
             self.preview_label.setObjectName("previewError")
@@ -1187,12 +1241,19 @@ class QuickCaptureWindow(QWidget):
 # ---------------------------------------------------------------------------
 
 class ChooseDateDialog(QDialog):
-    def __init__(self, parent: QWidget, row, on_select: Callable[[datetime], None]):
+    def __init__(
+        self,
+        parent: QWidget,
+        row,
+        on_select: Callable[[datetime], None],
+        default_time=None,
+    ):
         super().__init__(parent)
         self.row = row
         self.on_select = on_select
+        self.default_time = default_time or DEFAULT_REMINDER_TIME
         current_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
-        self.fallback_time = current_due.time() if current_due else DEFAULT_REMINDER_TIME
+        self.fallback_time = current_due.time() if current_due else self.default_time
 
         self.setWindowTitle("Choose Date")
         self.setWindowIcon(get_app_icon(False))
@@ -1275,7 +1336,9 @@ class ChooseDateDialog(QDialog):
 
     def _resolve_selection(self) -> datetime:
         raw = self.entry.text().strip()
-        dt = parse_date_input(raw, fallback_time=self.fallback_time)
+        dt = parse_date_input(
+            raw, fallback_time=self.fallback_time, default_time=self.default_time
+        )
         if dt <= datetime.now():
             raise ValueError("That time has already passed.")
         return dt
@@ -1311,10 +1374,12 @@ class EditEntryDialog(QDialog):
         parent: QWidget,
         row,
         on_save: Callable[[str, Optional[datetime], Optional[RecurrenceRule]], None],
+        default_time=None,
     ):
         super().__init__(parent)
         self.row = row
         self.on_save = on_save
+        self.default_time = default_time or DEFAULT_REMINDER_TIME
         self.orig_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
         self.orig_rule = RecurrenceRule.from_json(row["recurrence"])
 
@@ -1400,14 +1465,16 @@ class EditEntryDialog(QDialog):
         if raw == self._initial_sched_text:
             return self.orig_due, self.orig_rule
 
-        parsed = parse_entry(f"Entry {raw}", now=datetime.now())
+        parsed = parse_entry(f"Entry {raw}", now=datetime.now(), default_time=self.default_time)
         if parsed.recurrence is not None:
             if parsed.due_at is not None and parsed.due_at <= datetime.now():
                 raise ValueError("That time has already passed.")
             return parsed.due_at, parsed.recurrence
 
-        fallback_t = self.orig_due.time() if self.orig_due else DEFAULT_REMINDER_TIME
-        new_due = parse_date_input(raw, fallback_time=fallback_t)
+        fallback_t = self.orig_due.time() if self.orig_due else self.default_time
+        new_due = parse_date_input(
+            raw, fallback_time=fallback_t, default_time=self.default_time
+        )
         if new_due <= datetime.now():
             raise ValueError("That time has already passed.")
         return new_due, self.orig_rule
@@ -1904,6 +1971,7 @@ class QuickRemindApp(QObject):
         start_services: bool = True,
         list_window_state_path: Optional[Path] = None,
         startup_dir: Optional[Path] = None,
+        config_path: Optional[Path] = None,
     ):
         super().__init__()
         self.store = store or ReminderStore(DB_PATH)
@@ -1912,6 +1980,11 @@ class QuickRemindApp(QObject):
         else:
             self.list_window_state_path = Path(self.store.path).parent / LIST_WINDOW_STATE_FILENAME
         self.startup_dir = Path(startup_dir) if startup_dir is not None else None
+        self.config = load_config(config_path)
+        self.default_time = self.config.default_time
+        self.hotkey_modifiers = self.config.hotkey_modifiers
+        self.hotkey_key = self.config.hotkey_key
+        self.hotkey_label = format_hotkey_label(self.hotkey_modifiers, self.hotkey_key)
         self.is_first_run = bool(getattr(self.store, "is_new_database", False))
         self.theme = detect_system_theme()
         self._theme_applied = False
@@ -2076,7 +2149,12 @@ class QuickRemindApp(QObject):
         )
         self.win32_hwnd = hwnd
 
-        if register_hotkey and not user32.RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE):
+        if register_hotkey and not user32.RegisterHotKey(
+            hwnd,
+            HOTKEY_ID,
+            hotkey_modifier_flags(self.hotkey_modifiers),
+            hotkey_virtual_key(self.hotkey_key),
+        ):
             self.native_event.emit("hotkey-error")
 
         msg = wintypes.MSG()
@@ -2115,11 +2193,12 @@ class QuickRemindApp(QObject):
             self._show_hotkey_warning()
 
     def _show_hotkey_warning(self) -> None:
-        log_error("Global hotkey Ctrl+Alt+Space could not be registered (already in use).")
+        combo = self.hotkey_label
+        log_error(f"Global hotkey {combo} could not be registered (already in use).")
         if self.tray_icon is not None and QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_icon.showMessage(
                 APP_NAME,
-                "Couldn't register Ctrl+Alt+Space (another app may be using it).\n"
+                f"Couldn't register {combo} (another app may be using it).\n"
                 "You can still capture and view reminders from the tray icon.",
                 QSystemTrayIcon.MessageIcon.Warning,
                 6000,
@@ -2129,7 +2208,7 @@ class QuickRemindApp(QObject):
         box = QMessageBox()
         box.setWindowTitle(APP_NAME)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setText("QuickRemind couldn't register Ctrl+Alt+Space (another app may be using it).")
+        box.setText(f"QuickRemind couldn't register {combo} (another app may be using it).")
         box.setInformativeText("You can still capture and view reminders from the tray icon.")
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._hotkey_warning_box = box
@@ -2163,7 +2242,7 @@ class QuickRemindApp(QObject):
         menu.addAction(open_action)
         menu.setDefaultAction(open_action)
 
-        capture_action = QAction("Quick Capture   (Ctrl+Alt+Space)", menu)
+        capture_action = QAction(f"Quick Capture   ({self.hotkey_label})", menu)
         capture_action.setToolTip("Open Quick Capture to add a reminder")
         capture_action.triggered.connect(self.show_capture)
         menu.addAction(capture_action)
@@ -2416,7 +2495,7 @@ class QuickRemindApp(QObject):
             self.capture_window.input.selectAll()
             return
 
-        win = QuickCaptureWindow(None)
+        win = QuickCaptureWindow(None, default_time=self.default_time)
         self.capture_window = win
 
         win.submitted.connect(self.save_capture)
@@ -2455,7 +2534,7 @@ class QuickRemindApp(QObject):
             self.hide_capture()
             return
         try:
-            parsed = parse_entry(text, now=datetime.now())
+            parsed = parse_entry(text, now=datetime.now(), default_time=self.default_time)
             self.store.add_parsed(parsed)
         except Exception as exc:
             log_error(f"Save capture failed: {exc}\n{traceback.format_exc()}")
@@ -2712,7 +2791,7 @@ class QuickRemindApp(QObject):
             self.displayed_due_ids.discard(rid)
             self._refresh_open_due_window()
 
-        dialog = ChooseDateDialog(parent, row, _apply)
+        dialog = ChooseDateDialog(parent, row, _apply, default_time=self.default_time)
         dialog.exec()
 
     def _refresh_open_due_window(self) -> None:
@@ -2819,6 +2898,7 @@ class QuickRemindApp(QObject):
         self.list_add_input = HighlightedLineEdit(
             placeholder="Add a reminder or note…  e.g. Call dentist in 2 weeks",
             font_size=FONT_SIZE_BODY,
+            default_time=self.default_time,
         )
         self.list_add_input.setAccessibleName("Add reminder input")
         add_row.addWidget(self.list_add_input, 1)
@@ -2875,7 +2955,7 @@ class QuickRemindApp(QObject):
             self._set_preview_style(self.list_preview_label, "hint")
             return
         try:
-            parsed = parse_entry(text, now=datetime.now())
+            parsed = parse_entry(text, now=datetime.now(), default_time=self.default_time)
         except Exception as exc:
             self.list_preview_label.setText(str(exc))
             self.list_preview_label.setObjectName("previewError")
@@ -2927,7 +3007,7 @@ class QuickRemindApp(QObject):
         if not text:
             self._focus_list_add_input()
             return
-        parsed = parse_entry(text, now=datetime.now())
+        parsed = parse_entry(text, now=datetime.now(), default_time=self.default_time)
         self.store.add_parsed(parsed)
         self.list_add_input.clear()
         self._update_list_add_preview()
@@ -3223,7 +3303,7 @@ class QuickRemindApp(QObject):
                 self._refresh_open_due_window()
             self.refresh_list_window()
 
-        dialog = ChooseDateDialog(parent, row, _apply)
+        dialog = ChooseDateDialog(parent, row, _apply, default_time=self.default_time)
         dialog.exec()
 
     def _edit_from_list(self, row) -> None:
@@ -3237,7 +3317,7 @@ class QuickRemindApp(QObject):
                 self._refresh_open_due_window()
             self.refresh_list_window()
 
-        dialog = EditEntryDialog(parent, row, _apply)
+        dialog = EditEntryDialog(parent, row, _apply, default_time=self.default_time)
         dialog.exec()
 
     def _delete_from_list(self, row) -> None:

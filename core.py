@@ -25,7 +25,11 @@ DEFAULT_REMINDER_TIME = time(9, 0)
 
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
 DB_PATH = APP_DIR / "quickremind.sqlite3"
+CONFIG_PATH = APP_DIR / "config.json"
 LOG_PATH = APP_DIR / "quickremind.log"
+HOTKEY_MODIFIER_NAMES = ("ctrl", "alt", "shift", "win")
+DEFAULT_HOTKEY_MODIFIERS = ("ctrl", "alt")
+DEFAULT_HOTKEY_KEY = "Space"
 LOG_MAX_BYTES = 256 * 1024  # rotate the active log at ~256 KB (one .log.1 backup kept)
 BACKUP_DIR_NAME = "backups"
 KEEP_DAILY_BACKUPS = 7
@@ -222,6 +226,109 @@ def log_error(
             handle.write(f"\n[{datetime.now().isoformat(timespec='seconds')}] {message}\n")
     except Exception:
         pass
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """Validated user configuration loaded from optional ``%LOCALAPPDATA%\\QuickRemind\\config.json``."""
+
+    hotkey_modifiers: tuple[str, ...] = DEFAULT_HOTKEY_MODIFIERS
+    hotkey_key: str = DEFAULT_HOTKEY_KEY
+    default_time: time = DEFAULT_REMINDER_TIME
+
+
+def normalize_hotkey_key(value: Any) -> Optional[str]:
+    """Normalize a config key name (Space, F1-F24, A-Z, 0-9) or return None if invalid."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    low = raw.lower()
+    if low == "space":
+        return "Space"
+    if re.fullmatch(r"f(?:[1-9]|1\d|2[0-4])", low):
+        return low.upper()
+    if len(raw) == 1 and raw.isascii() and raw.isalpha():
+        return raw.upper()
+    if len(raw) == 1 and raw.isascii() and raw.isdigit():
+        return raw
+    return None
+
+
+def normalize_hotkey_modifiers(value: Any) -> Optional[tuple[str, ...]]:
+    """Validate a hotkey modifier list (subset of ctrl/alt/shift/win) or return None."""
+    if not isinstance(value, list):
+        return None
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return None
+        name = item.strip().lower()
+        if name not in HOTKEY_MODIFIER_NAMES:
+            return None
+        if name not in normalized:
+            normalized.append(name)
+    return tuple(normalized)
+
+
+def load_config(path: Optional[Path] = None) -> AppConfig:
+    """Load optional config.json with validation and safe Ctrl+Alt+Space / 09:00 fallbacks.
+
+    A missing file returns defaults silently. Invalid JSON, bad field values, or read
+    errors fall back to the defaults for the affected fields and append a warning to
+    the error log; loading never raises.
+    """
+    target = Path(path) if path is not None else CONFIG_PATH
+    try:
+        if not target.exists():
+            return AppConfig()
+        raw_text = target.read_text(encoding="utf-8")
+    except Exception as exc:
+        log_error(f"Could not read config {target}: {exc}; using defaults.")
+        return AppConfig()
+    try:
+        data = json.loads(raw_text)
+    except Exception as exc:
+        log_error(f"Invalid JSON in config {target}: {exc}; using defaults.")
+        return AppConfig()
+    if not isinstance(data, dict):
+        log_error(f"Config {target} must be a JSON object; using defaults.")
+        return AppConfig()
+
+    modifiers: tuple[str, ...] = DEFAULT_HOTKEY_MODIFIERS
+    key_name: str = DEFAULT_HOTKEY_KEY
+    if "hotkey" in data:
+        hk = data.get("hotkey")
+        valid = isinstance(hk, dict)
+        parsed_mods = normalize_hotkey_modifiers(hk.get("modifiers")) if valid else None
+        parsed_key = normalize_hotkey_key(hk.get("key")) if valid else None
+        if not valid or parsed_mods is None or parsed_key is None:
+            log_error(
+                "Invalid hotkey in config (need modifiers from ctrl/alt/shift/win and key "
+                "Space/F1-F24/A-Z/0-9); falling back to Ctrl+Alt+Space."
+            )
+        else:
+            modifiers = parsed_mods
+            key_name = parsed_key
+
+    default_time_val: time = DEFAULT_REMINDER_TIME
+    if "default_time" in data:
+        raw_time = data.get("default_time")
+        parsed_time: Optional[time] = None
+        if isinstance(raw_time, str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_time.strip()):
+            hour_s, minute_s = raw_time.strip().split(":")
+            parsed_time = time(int(hour_s), int(minute_s))
+        if parsed_time is None:
+            log_error(
+                "Invalid default_time in config (expected 24-hour HH:MM); falling back to 09:00."
+            )
+        else:
+            default_time_val = parsed_time
+
+    return AppConfig(
+        hotkey_modifiers=modifiers,
+        hotkey_key=key_name,
+        default_time=default_time_val,
+    )
 
 
 def add_elapsed_local(dt: datetime, delta: timedelta, tz: Optional[tzinfo] = None) -> datetime:
@@ -715,9 +822,13 @@ def _extract_time(
 
 
 def _extract_recurrence(
-    text: str, now: datetime, explicit_time: Optional[time], spans: list[tuple[int, int]]
+    text: str,
+    now: datetime,
+    explicit_time: Optional[time],
+    spans: list[tuple[int, int]],
+    default_time: time = DEFAULT_REMINDER_TIME,
 ) -> Optional[RecurrenceRule]:
-    t = explicit_time or DEFAULT_REMINDER_TIME
+    t = explicit_time or default_time
     t_str = f"{t.hour:02d}:{t.minute:02d}"
 
     # 0. "every morning" / "every evening" -> daily at that time of day
@@ -893,9 +1004,10 @@ def _extract_date(
     explicit_time: Optional[time],
     spans: list[tuple[int, int]],
     tz: Optional[tzinfo] = None,
+    default_time: time = DEFAULT_REMINDER_TIME,
 ) -> tuple[Optional[datetime], Optional[date]]:
     """Return (full_due_datetime, date_only) if a date expression is found."""
-    eff_time = explicit_time or DEFAULT_REMINDER_TIME
+    eff_time = explicit_time or default_time
 
     # 1. Half an hour
     m = RELATIVE_HALF_HOUR_RE.search(text)
@@ -958,8 +1070,8 @@ def _extract_date(
         d = now.date()
         if explicit_time is not None:
             return datetime.combine(d, explicit_time), d
-        # Like Alfred Reminders: if 9am today already passed, schedule 1 hour from now (still today if possible)
-        default_today = datetime.combine(d, DEFAULT_REMINDER_TIME)
+        # Like Alfred Reminders: if the default time today already passed, schedule 1 hour from now
+        default_today = datetime.combine(d, eff_time)
         if default_today > now:
             return default_today, d
         return add_elapsed_local(now, timedelta(hours=1), tz=tz).replace(second=0, microsecond=0), d
@@ -1082,13 +1194,16 @@ def parse_entry(
     text: str,
     now: Optional[datetime] = None,
     tz: Optional[tzinfo] = None,
+    default_time: Optional[time] = None,
 ) -> ParsedEntry:
     """Parse natural-language reminder entry locally into (title, optional due_at, optional recurrence).
 
     Entries without any date or recurrence expression are valid and saved without a due date.
     ``tz`` overrides the system local timezone used for elapsed-time phrases (e.g. "in 2 hours").
+    ``default_time`` overrides the 9:00 AM fallback used for date-only/recurring entries.
     """
     now = (now or datetime.now()).replace(microsecond=0)
+    eff_default_time = default_time or DEFAULT_REMINDER_TIME
     left_pad = len(text) - len(text.lstrip())
     original = text.strip()
     if not original:
@@ -1106,8 +1221,10 @@ def parse_entry(
 
     spans: list[tuple[int, int]] = []
     explicit_time, _ = _extract_time(original, spans)
-    recurrence = _extract_recurrence(original, now, explicit_time, spans)
-    due_dt, explicit_date = _extract_date(original, now, explicit_time, spans, tz=tz)
+    recurrence = _extract_recurrence(original, now, explicit_time, spans, default_time=eff_default_time)
+    due_dt, explicit_date = _extract_date(
+        original, now, explicit_time, spans, tz=tz, default_time=eff_default_time
+    )
 
     if recurrence is not None:
         # Lock in an anchor weekday for "every week" / "weekly" so rescheduling one occurrence
@@ -1182,7 +1299,7 @@ def parse_entry(
                 if parsed.hour or parsed.minute or parsed.second:
                     due_fallback = parsed.replace(microsecond=0)
                 else:
-                    due_fallback = datetime.combine(parsed.date(), DEFAULT_REMINDER_TIME)
+                    due_fallback = datetime.combine(parsed.date(), eff_default_time)
                 idx = original.lower().find(phrase.lower())
                 fallback_spans = list(spans)
                 if idx >= 0:
@@ -1210,6 +1327,7 @@ def parse_date_input(
     now: Optional[datetime] = None,
     fallback_time: Optional[time] = None,
     tz: Optional[tzinfo] = None,
+    default_time: Optional[time] = None,
 ) -> datetime:
     """Parse a date/time entered in a Choose Date / Reschedule dialog.
 
@@ -1234,12 +1352,12 @@ def parse_date_input(
         if iso_dt.group("h") is not None:
             t = time(int(iso_dt.group("h")), int(iso_dt.group("min")))
         else:
-            t = fallback_time or DEFAULT_REMINDER_TIME
+            t = fallback_time or default_time or DEFAULT_REMINDER_TIME
         return datetime.combine(d_opt, t)
 
     # Prefix dummy title so parse_entry extracts any date/time cleanly
     probe = f"Item {cleaned}"
-    parsed = parse_entry(probe, now=now, tz=tz)
+    parsed = parse_entry(probe, now=now, tz=tz, default_time=default_time)
     if parsed.due_at is not None:
         # If user typed a date without an explicit time and we have a fallback_time, preserve fallback_time
         # unless the input actually contained a time or relative minutes/hours.
