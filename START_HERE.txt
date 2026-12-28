@@ -39,6 +39,7 @@ Editing an entry's schedule also rejects past times; changing only the text of a
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
+Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 Focus a list card and press Delete to remove that entry (after confirmation).
 After adding an entry in the list, focus stays in the quick-add bar for the next one.

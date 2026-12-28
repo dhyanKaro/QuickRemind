@@ -899,6 +899,21 @@ class QtUiSmokeTests(unittest.TestCase):
                 button_texts = [btn.text() for btn in qr.due_window.findChildren(app.QPushButton)]
                 for expected_label in ("Done", "Tomorrow", "Next Week", "Snooze 10 Minutes", "Choose Date…"):
                     self.assertIn(expected_label, button_texts)
+                # All five actions must sit on one row and stay inside the window width
+                action_buttons = [
+                    btn
+                    for btn in qr.due_window.findChildren(app.QPushButton)
+                    if btn.text() in ("Done", "Tomorrow", "Next Week", "Snooze 10 Minutes", "Choose Date…")
+                ]
+                self.assertEqual(len(action_buttons), 5)
+                row_tops = {
+                    btn.mapTo(qr.due_window, app.QPoint(0, 0)).y() for btn in action_buttons
+                }
+                self.assertEqual(len(row_tops), 1, f"Actions wrapped onto multiple rows: {row_tops}")
+                right_edge = max(
+                    btn.mapTo(qr.due_window, btn.rect().topRight()).x() for btn in action_buttons
+                )
+                self.assertLessEqual(right_edge, qr.due_window.width())
 
                 # Reschedule via Tomorrow: popup closes and reminder stays pending with new due date
                 qr._handle_due_action(overdue_id, "tomorrow")
@@ -1041,6 +1056,71 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.qapp.processEvents()
                 self.assertIsNone(store.get(second_id))
                 self.assertIsNotNone(store.get(first_id))
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_bundled_inter_font_is_loaded(self) -> None:
+        self.assertTrue(app.FONT_FILE.is_file(), "bundled Inter font asset is missing")
+        self.assertEqual(app.load_bundled_font(), "Inter")
+        font = app.app_font(app.FONT_SIZE_BODY)
+        self.assertEqual(font.family(), "Inter")
+        self.assertEqual(font.pixelSize(), app.FONT_SIZE_BODY)
+        # The theme applies the bundled family both to the app font and the stylesheet
+        self.assertIn('font-family: "Inter"', app.build_stylesheet("light"))
+        self.assertEqual(self.qapp.font().family(), "Inter")
+
+    def test_list_row_secondary_actions_reveal_on_focus_and_hover(self) -> None:
+        from PySide6.QtCore import QEvent
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "reveal.sqlite3")
+            store.add("Reveal entry")
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+                cards = [
+                    qr.list_cards_layout.itemAt(i).widget()
+                    for i in range(qr.list_cards_layout.count())
+                ]
+                card = next(c for c in cards if isinstance(c, app.ListCard))
+                by_text = {b.text(): b for b in card.findChildren(app.QPushButton)}
+                self.assertTrue(by_text["Done"].isVisible())
+                self.assertTrue(by_text["Delete"].isVisible())
+                secondary = [by_text["Tomorrow"], by_text["Date…"], by_text["Edit"]]
+                for btn in secondary:
+                    self.assertFalse(btn.isVisible(), f"{btn.text()} should be hidden at rest")
+
+                # Keyboard focus inside the row reveals the secondary actions.
+                card.setFocus()
+                self.qapp.processEvents()
+                self.assertTrue(card.hasFocus())
+                for btn in secondary:
+                    self.assertTrue(btn.isVisible(), f"{btn.text()} should show on row focus")
+
+                # Moving focus to an action inside the row keeps them visible.
+                by_text["Done"].setFocus()
+                self.qapp.processEvents()
+                self.assertTrue(by_text["Done"].hasFocus())
+                for btn in secondary:
+                    self.assertTrue(btn.isVisible(), f"{btn.text()} should stay while a row button is focused")
+
+                # Moving focus away hides them again.
+                qr.list_add_input.setFocus()
+                self.qapp.processEvents()
+                for btn in secondary:
+                    self.assertFalse(btn.isVisible(), f"{btn.text()} should hide when focus leaves")
+
+                # Pointer enter/leave on the row toggles them too.
+                app.QApplication.sendEvent(card, QEvent(QEvent.Type.Enter))
+                self.qapp.processEvents()
+                for btn in secondary:
+                    self.assertTrue(btn.isVisible(), f"{btn.text()} should show on hover")
+                app.QApplication.sendEvent(card, QEvent(QEvent.Type.Leave))
+                self.qapp.processEvents()
+                for btn in secondary:
+                    self.assertFalse(btn.isVisible(), f"{btn.text()} should hide after hover leaves")
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()

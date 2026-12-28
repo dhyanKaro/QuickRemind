@@ -51,6 +51,7 @@ try:
         QAction,
         QCursor,
         QFont,
+        QFontDatabase,
         QFontMetrics,
         QGuiApplication,
         QIcon,
@@ -283,18 +284,23 @@ def _ensure_check_image() -> str:
 
 THEMES: dict[str, dict[str, str]] = {
     "light": {
-        "window_bg": "#F3F5F8",
+        "window_bg": "#FFFFFF",
         "panel_bg": "#FFFFFF",
-        "panel_border": "#DCE2EA",
-        "header_border": "#E1E7EE",
+        "panel_border": "#E3E3E3",
+        "header_border": "#E8E8E8",
+        "add_bg": "#F4F4F4",
         "card_bg": "#FFFFFF",
-        "card_border": "#DCE2EA",
-        "overdue_bg": "#FFF7F6",
+        "card_border": "#EDEDED",
+        "row_hover": "#F6F6F6",
+        "row_focus": "#EAF2FC",
+        "row_divider": "#EDEDED",
+        "overdue_bg": "#FFF5F4",
         "overdue_border": "#F0BBB8",
-        "completed_bg": "#F7F9FB",
-        "completed_border": "#E3E8EF",
+        "overdue_bar": "#D6453A",
+        "completed_bg": "#FFFFFF",
+        "completed_border": "#EDEDED",
         "capture_bg": "#FFFFFF",
-        "capture_border": "#D4DCE6",
+        "capture_border": "#E3E3E3",
         "text_primary": "#16202B",
         "text_title": "#14202C",
         "text_secondary": "#64717F",
@@ -311,22 +317,22 @@ THEMES: dict[str, dict[str, str]] = {
         "preview_muted": "#6C7886",
         "preview_error": "#B42318",
         "btn_bg": "#EEF1F5",
-        "btn_bg_hover": "#E2E8F0",
-        "btn_bg_pressed": "#D5DEE8",
+        "btn_bg_hover": "#EAEAEA",
+        "btn_bg_pressed": "#DDDDDD",
         "btn_border": "#D6DDE6",
         "btn_text": "#1A2633",
         "btn_disabled_text": "#98A4B1",
         "danger_bg": "#FDF2F2",
         "danger_hover": "#F8E1E1",
         "danger_border": "#F0C9C9",
-        "chip_bg": "#F1F4F8",
-        "chip_hover": "#E4ECF5",
-        "chip_border": "#DCE2EA",
+        "chip_bg": "#F1F1F1",
+        "chip_hover": "#E6E6E6",
+        "chip_border": "#E0E0E0",
         "chip_hover_border": "#BFD0E3",
         "chip_text": "#344354",
-        "input_bg": "#FAFBFD",
+        "input_bg": "#F4F4F4",
         "input_focus_bg": "#FFFFFF",
-        "input_border": "#CBD4DF",
+        "input_border": "#D9D9D9",
         "input_text": "#16202B",
         "selection_bg": "#BBD8F8",
         "selection_text": "#0D2237",
@@ -334,14 +340,14 @@ THEMES: dict[str, dict[str, str]] = {
         "checkbox_text": "#3F4C5B",
         "checkbox_bg": "#FFFFFF",
         "checkbox_border": "#B6C1CE",
-        "scroll_handle": "#C4CDD8",
-        "scroll_handle_hover": "#9CA9B8",
+        "scroll_handle": "#D4D4D4",
+        "scroll_handle_hover": "#B0B0B0",
         "menu_bg": "#FFFFFF",
-        "menu_border": "#D7DEE7",
+        "menu_border": "#E0E0E0",
         "menu_item_text": "#16202B",
         "menu_selected_bg": "#E8F1FC",
         "menu_selected_text": "#0F477F",
-        "menu_separator": "#E3E8EF",
+        "menu_separator": "#ECECEC",
         "tooltip_bg": "#1D2733",
         "tooltip_text": "#FFFFFF",
         "tooltip_border": "#334152",
@@ -350,15 +356,20 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "dark": {
         "window_bg": "#12171D",
-        "panel_bg": "#171D25",
-        "panel_border": "#2B3644",
+        "panel_bg": "#12171D",
+        "panel_border": "#27313E",
         "header_border": "#27313E",
+        "add_bg": "#1B222C",
         "card_bg": "#1B222C",
-        "card_border": "#2E3A48",
+        "card_border": "#27313E",
+        "row_hover": "#232C38",
+        "row_focus": "#1B2C42",
+        "row_divider": "#27313E",
         "overdue_bg": "#2A1A1A",
         "overdue_border": "#6A302D",
-        "completed_bg": "#161C24",
-        "completed_border": "#28323F",
+        "overdue_bar": "#E06A5F",
+        "completed_bg": "#12171D",
+        "completed_border": "#27313E",
         "capture_bg": "#1B222C",
         "capture_border": "#34465A",
         "text_primary": "#E8EDF3",
@@ -377,8 +388,8 @@ THEMES: dict[str, dict[str, str]] = {
         "preview_muted": "#8E9BAA",
         "preview_error": "#FF8A80",
         "btn_bg": "#232C38",
-        "btn_bg_hover": "#2C3745",
-        "btn_bg_pressed": "#364457",
+        "btn_bg_hover": "#232C38",
+        "btn_bg_pressed": "#2C3745",
         "btn_border": "#364352",
         "btn_text": "#E8EDF3",
         "btn_disabled_text": "#667586",
@@ -390,15 +401,15 @@ THEMES: dict[str, dict[str, str]] = {
         "chip_border": "#344252",
         "chip_hover_border": "#4A5D72",
         "chip_text": "#C7D2DE",
-        "input_bg": "#121820",
-        "input_focus_bg": "#0E141B",
+        "input_bg": "#1B222C",
+        "input_focus_bg": "#12171D",
         "input_border": "#3A4758",
         "input_text": "#E8EDF3",
         "selection_bg": "#2F5E9A",
         "selection_text": "#FFFFFF",
         "placeholder": "#728193",
         "checkbox_text": "#C3CEDB",
-        "checkbox_bg": "#121820",
+        "checkbox_bg": "#12171D",
         "checkbox_border": "#4B596B",
         "scroll_handle": "#3A4758",
         "scroll_handle_hover": "#536379",
@@ -417,6 +428,50 @@ THEMES: dict[str, dict[str, str]] = {
 }
 
 ACTIVE_THEME_NAME = "light"
+
+# ---------------------------------------------------------------------------
+# Typography: bundled Inter (OFL, assets/fonts/Inter.ttf) with Segoe UI fallback.
+# Fluent 2 type ramp: 12px caption, 14px body, 20px subtitle. Sizes are pixels.
+# ---------------------------------------------------------------------------
+
+FONT_DIR = _HERE / "assets" / "fonts"
+FONT_FILE = FONT_DIR / "Inter.ttf"
+FALLBACK_FONT_FAMILY = "Segoe UI"
+FONT_SIZE_SMALL = 12
+FONT_SIZE_BODY = 14
+FONT_SIZE_TITLE = 20
+FONT_SIZE_CAPTURE = 18
+
+_BUNDLED_FONT_FAMILY: Optional[str] = None
+
+
+def load_bundled_font() -> str:
+    """Register the bundled Inter font (idempotent) and return its family name.
+
+    Falls back to Segoe UI when the asset is missing or cannot be loaded.
+    """
+    global _BUNDLED_FONT_FAMILY
+    if _BUNDLED_FONT_FAMILY is not None:
+        return _BUNDLED_FONT_FAMILY
+    family = FALLBACK_FONT_FAMILY
+    if FONT_FILE.is_file():
+        try:
+            font_id = QFontDatabase.addApplicationFont(str(FONT_FILE))
+            families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+            if families:
+                family = families[0]
+        except Exception:
+            family = FALLBACK_FONT_FAMILY
+    _BUNDLED_FONT_FAMILY = family
+    return family
+
+
+def app_font(pixel_size: int = FONT_SIZE_BODY, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    """QFont for the bundled app typeface at a pixel size (never hardcode a family elsewhere)."""
+    font = QFont(load_bundled_font())
+    font.setPixelSize(int(pixel_size))
+    font.setWeight(weight)
+    return font
 
 
 def _theme(theme_name: str) -> dict[str, str]:
@@ -476,13 +531,19 @@ def build_palette(theme_name: str = "light") -> QPalette:
 
 
 def build_stylesheet(theme_name: str = "light") -> str:
+    """Flat Fluent 2-inspired stylesheet.
+
+    Type ramp: 12px caption/meta, 14px body, 20px window title (family: bundled Inter).
+    Radii: 6px controls, 8px panels/menus, 10px floating capture card.
+    List rows are flat (transparent with a bottom divider) rather than bordered cards.
+    """
     check_url = _ensure_check_image()
     t = _theme(theme_name)
+    family = load_bundled_font()
     return f"""
     QWidget {{
         color: {t['text_primary']};
-        font-family: "Segoe UI Variable", "Segoe UI";
-        font-size: 13px;
+        font-family: "{family}", "{FALLBACK_FONT_FAMILY}";
     }}
     QMainWindow, QDialog, QMessageBox, QWidget#pageRoot {{
         background: {t['window_bg']};
@@ -495,11 +556,11 @@ def build_stylesheet(theme_name: str = "light") -> str:
         background: {t['menu_bg']};
         border: 1px solid {t['menu_border']};
         border-radius: 8px;
-        padding: 6px;
+        padding: 4px;
     }}
     QMenu::item {{
-        padding: 7px 22px 7px 12px;
-        border-radius: 5px;
+        padding: 6px 24px 6px 12px;
+        border-radius: 4px;
         color: {t['menu_item_text']};
         background: transparent;
     }}
@@ -510,45 +571,47 @@ def build_stylesheet(theme_name: str = "light") -> str:
     QMenu::separator {{
         height: 1px;
         background: {t['menu_separator']};
-        margin: 5px 6px;
+        margin: 4px;
     }}
     QFrame#captureCard {{
         background: {t['capture_bg']};
         border: 1px solid {t['capture_border']};
-        border-radius: 14px;
-    }}
-    QFrame#card {{
-        background: {t['card_bg']};
-        border: 1px solid {t['card_border']};
         border-radius: 10px;
     }}
-    QFrame#card:focus {{
-        border: 1px solid {t['accent_border']};
+    QFrame#card {{
+        background: transparent;
+        border: none;
+        border-bottom: 1px solid {t['row_divider']};
+    }}
+    QFrame#card:hover {{
+        background: {t['row_hover']};
     }}
     QFrame#overdueCard {{
         background: {t['overdue_bg']};
-        border: 1px solid {t['overdue_border']};
-        border-radius: 10px;
-    }}
-    QFrame#overdueCard:focus {{
-        border: 1px solid {t['accent_border']};
+        border: none;
+        border-left: 3px solid {t['overdue_bar']};
+        border-bottom: 1px solid {t['overdue_border']};
     }}
     QFrame#completedCard {{
-        background: {t['completed_bg']};
-        border: 1px solid {t['completed_border']};
-        border-radius: 10px;
+        background: transparent;
+        border: none;
+        border-bottom: 1px solid {t['row_divider']};
     }}
-    QFrame#completedCard:focus {{
-        border: 1px solid {t['accent_border']};
+    QFrame#completedCard:hover {{
+        background: {t['row_hover']};
+    }}
+    QFrame#card:focus, QFrame#overdueCard:focus, QFrame#completedCard:focus {{
+        background: {t['row_focus']};
     }}
     QFrame#headerPanel {{
         background: {t['panel_bg']};
+        border: none;
         border-bottom: 1px solid {t['header_border']};
     }}
     QFrame#addPanel {{
-        background: {t['panel_bg']};
-        border: 1px solid {t['panel_border']};
-        border-radius: 12px;
+        background: {t['add_bg']};
+        border: none;
+        border-radius: 8px;
     }}
     QWidget#transparentPane {{
         background: transparent;
@@ -557,35 +620,32 @@ def build_stylesheet(theme_name: str = "light") -> str:
         background: transparent;
     }}
     QLabel#appTitle {{
-        font-size: 17px;
-        font-weight: 700;
+        font-size: 20px;
+        font-weight: 600;
         color: {t['text_title']};
     }}
     QLabel#captureTitle {{
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 600;
         color: {t['recur']};
     }}
     QLabel#sectionTitle {{
-        font-size: 13px;
-        font-weight: 700;
+        font-size: 14px;
+        font-weight: 600;
         color: {t['text_primary']};
     }}
-    QLabel#muted {{
-        color: {t['text_muted']};
-        font-size: 12px;
-    }}
-    QLabel#hint {{
-        color: {t['text_hint']};
+    QLabel#muted, QLabel#hint {{
+        color: {t['text_secondary']};
         font-size: 12px;
     }}
     QLabel#cardTitle {{
         font-size: 14px;
+        font-weight: 500;
         color: {t['text_title']};
     }}
     QLabel#cardTitleOverdue {{
         font-size: 14px;
-        font-weight: 700;
+        font-weight: 600;
         color: {t['text_title']};
     }}
     QLabel#cardMeta {{
@@ -594,7 +654,6 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QLabel#cardMetaOverdue {{
         font-size: 12px;
-        font-weight: 600;
         color: {t['overdue_text']};
     }}
     QLabel#cardMetaRecur {{
@@ -602,12 +661,11 @@ def build_stylesheet(theme_name: str = "light") -> str:
         color: {t['recur']};
     }}
     QLabel#completedTitle {{
-        font-size: 13px;
+        font-size: 14px;
         color: {t['text_completed']};
     }}
     QLabel#previewOk {{
         font-size: 12px;
-        font-weight: 600;
         color: {t['preview_ok']};
     }}
     QLabel#previewMuted {{
@@ -616,16 +674,16 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QLabel#previewError {{
         font-size: 12px;
-        font-weight: 600;
         color: {t['preview_error']};
     }}
     QPushButton {{
-        background: {t['btn_bg']};
-        border: 1px solid {t['btn_border']};
-        border-radius: 7px;
-        padding: 6px 12px;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 5px 11px;
+        min-height: 20px;
         color: {t['btn_text']};
-        font-size: 12px;
+        font-size: 14px;
     }}
     QPushButton:hover {{
         background: {t['btn_bg_hover']};
@@ -635,15 +693,15 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QPushButton:focus {{
         outline: none;
-        border: 1px solid {t['accent_border']};
+        border: 1px solid {t['text_primary']};
     }}
     QPushButton:disabled {{
         color: {t['btn_disabled_text']};
-        background: {t['btn_bg']};
+        background: transparent;
     }}
     QPushButton#primary {{
         background: {t['accent']};
-        border: 1px solid {t['accent_border']};
+        border: 1px solid transparent;
         color: #FFFFFF;
         font-weight: 600;
     }}
@@ -656,21 +714,20 @@ def build_stylesheet(theme_name: str = "light") -> str:
     QPushButton#primary:disabled {{
         background: {t['btn_bg']};
         color: {t['btn_disabled_text']};
-        border: 1px solid {t['btn_border']};
     }}
     QPushButton#danger {{
-        background: {t['danger_bg']};
-        border: 1px solid {t['danger_border']};
+        background: transparent;
+        border: 1px solid transparent;
         color: {t['overdue_text']};
     }}
     QPushButton#danger:hover {{
         background: {t['danger_hover']};
     }}
     QPushButton#dangerCompact {{
-        background: {t['danger_bg']};
-        border: 1px solid {t['danger_border']};
+        background: transparent;
+        border: 1px solid transparent;
         color: {t['overdue_text']};
-        padding: 4px 9px;
+        padding: 4px 10px;
         font-size: 12px;
         border-radius: 6px;
     }}
@@ -679,27 +736,26 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QPushButton#chip {{
         background: {t['chip_bg']};
-        border: 1px solid {t['chip_border']};
-        border-radius: 13px;
-        padding: 4px 10px;
-        font-size: 11px;
+        border: none;
+        border-radius: 6px;
+        padding: 3px 10px;
+        font-size: 12px;
         color: {t['chip_text']};
     }}
     QPushButton#chip:hover {{
         background: {t['chip_hover']};
-        border-color: {t['chip_hover_border']};
     }}
     QPushButton#rowAction {{
-        padding: 4px 9px;
+        padding: 4px 10px;
         font-size: 12px;
         border-radius: 6px;
     }}
     QPushButton#primaryCompact {{
         background: {t['accent']};
-        border: 1px solid {t['accent_border']};
+        border: 1px solid transparent;
         color: #FFFFFF;
         font-weight: 600;
-        padding: 4px 10px;
+        padding: 4px 12px;
         font-size: 12px;
         border-radius: 6px;
     }}
@@ -711,15 +767,16 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QLineEdit {{
         background: {t['input_bg']};
-        border: 1px solid {t['input_border']};
-        border-radius: 8px;
-        padding: 7px 10px;
+        border: 1px solid {t['input_bg']};
+        border-radius: 6px;
+        padding: 5px 10px;
+        min-height: 20px;
         color: {t['input_text']};
         selection-background-color: {t['selection_bg']};
         selection-color: {t['selection_text']};
     }}
     QLineEdit:focus {{
-        border: 1px solid {t['accent_border']};
+        border: 1px solid {t['accent']};
         background: {t['input_focus_bg']};
     }}
     QPlainTextEdit {{
@@ -732,13 +789,13 @@ def build_stylesheet(theme_name: str = "light") -> str:
     QCheckBox {{
         spacing: 8px;
         color: {t['checkbox_text']};
-        font-size: 12px;
+        font-size: 14px;
         background: transparent;
     }}
     QCheckBox::indicator {{
         width: 18px;
         height: 18px;
-        border-radius: 5px;
+        border-radius: 4px;
         border: 1px solid {t['checkbox_border']};
         background: {t['checkbox_bg']};
     }}
@@ -747,7 +804,7 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QCheckBox::indicator:checked {{
         background: {t['accent']};
-        border: 1px solid {t['accent_border']};
+        border: 1px solid {t['accent']};
         image: url("{check_url}");
     }}
     QScrollArea {{
@@ -759,8 +816,8 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QScrollBar:vertical {{
         background: transparent;
-        width: 11px;
-        margin: 2px 1px 2px 1px;
+        width: 12px;
+        margin: 2px 2px 2px 2px;
     }}
     QScrollBar::handle:vertical {{
         background: {t['scroll_handle']};
@@ -780,8 +837,8 @@ def build_stylesheet(theme_name: str = "light") -> str:
         background: {t['tooltip_bg']};
         color: {t['tooltip_text']};
         border: 1px solid {t['tooltip_border']};
-        padding: 5px 8px;
-        border-radius: 5px;
+        padding: 4px 8px;
+        border-radius: 4px;
         font-size: 12px;
     }}
     """
@@ -791,6 +848,8 @@ def apply_theme_to_app(app, theme_name: str = "light") -> None:
     global ACTIVE_THEME_NAME
     normalized = "dark" if theme_name == "dark" else "light"
     ACTIVE_THEME_NAME = normalized
+    load_bundled_font()
+    app.setFont(app_font(FONT_SIZE_BODY))
     app.setPalette(build_palette(normalized))
     app.setStyleSheet(build_stylesheet(normalized))
 
@@ -872,7 +931,12 @@ class HighlightedLineEdit(QPlainTextEdit):
     cancelled = Signal()
     openListRequested = Signal()
 
-    def __init__(self, placeholder: str = "", font_size: int = 13, parent: Optional[QWidget] = None):
+    def __init__(
+        self,
+        placeholder: str = "",
+        font_size: int = FONT_SIZE_BODY,
+        parent: Optional[QWidget] = None,
+    ):
         super().__init__(parent)
         self.setPlaceholderText(placeholder)
         self.setTabChangesFocus(True)
@@ -883,7 +947,7 @@ class HighlightedLineEdit(QPlainTextEdit):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.document().setDocumentMargin(8)
 
-        font = QFont("Segoe UI", font_size)
+        font = app_font(font_size)
         self.setFont(font)
         self.setFixedHeight(max(38, QFontMetrics(font).height() + 20))
 
@@ -1007,7 +1071,7 @@ class QuickCaptureWindow(QWidget):
         input_row.setSpacing(8)
         self.input = HighlightedLineEdit(
             placeholder="Call the dentist in two weeks, or type a thought…",
-            font_size=15,
+            font_size=FONT_SIZE_CAPTURE,
         )
         self.input.setMinimumWidth(470)
         input_row.addWidget(self.input, 1)
@@ -1364,7 +1428,7 @@ class ToastWindow(QWidget):
         outer.setContentsMargins(12, 8, 12, 14)
         card = QFrame(self)
         card.setStyleSheet(
-            "QFrame { background: #1B2430; border-radius: 10px; border: 1px solid #334152; }"
+            "QFrame { background: #1B2430; border-radius: 8px; border: 1px solid #334152; }"
             "QLabel { background: transparent; border: none; color: #FFFFFF; }"
         )
         apply_contact_shadow(card, blur=22, y_offset=6, alpha=90)
@@ -1374,11 +1438,11 @@ class ToastWindow(QWidget):
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(2)
         t = QLabel(title)
-        t.setStyleSheet("font-size: 12px; font-weight: 700;")
+        t.setStyleSheet("font-size: 13px; font-weight: 600;")
         t.setWordWrap(True)
         lay.addWidget(t)
         s = QLabel(subtitle)
-        s.setStyleSheet("font-size: 11px; color: #C5D0DC;")
+        s.setStyleSheet("font-size: 12px; color: #C5D0DC;")
         s.setWordWrap(True)
         lay.addWidget(s)
 
@@ -1395,12 +1459,57 @@ class ToastWindow(QWidget):
 # ---------------------------------------------------------------------------
 
 class ListCard(QFrame):
-    """Focusable list card whose Delete key requests deleting the entry."""
+    """Focusable list row whose Delete key requests deleting the entry.
 
-    def __init__(self, on_delete: Callable[[], None]):
+    Secondary row actions (reveal widgets, e.g. Tomorrow / Date… / Edit) stay hidden
+    until the pointer is over the row or keyboard focus is inside it, so each row
+    shows only its primary actions at rest.
+    """
+
+    def __init__(self, on_delete: Callable[[], None], reveal_widgets: Optional[list[QWidget]] = None):
         super().__init__()
         self._on_delete = on_delete
+        self._reveal_widgets: list[QWidget] = []
+        self._hover_depth = 0
+        self._reveal_shown = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        if reveal_widgets:
+            self.set_reveal_widgets(reveal_widgets)
+
+    def set_reveal_widgets(self, widgets: list[QWidget]) -> None:
+        self._reveal_widgets = list(widgets)
+        for widget in self._reveal_widgets:
+            widget.setVisible(False)
+        # Watch the row and every descendant so hover state survives moving between children.
+        self.installEventFilter(self)
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
+        self._reveal_shown = False
+
+    def _focus_is_inside(self) -> bool:
+        focus = QApplication.focusWidget()
+        return focus is not None and (focus is self or self.isAncestorOf(focus))
+
+    def _sync_reveal(self) -> None:
+        show = self._hover_depth > 0 or self._focus_is_inside()
+        if show == self._reveal_shown:
+            return
+        self._reveal_shown = show
+        for widget in self._reveal_widgets:
+            widget.setVisible(show)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt override)
+        kind = event.type()
+        if kind == QEvent.Type.Enter:
+            self._hover_depth += 1
+            self._sync_reveal()
+        elif kind == QEvent.Type.Leave:
+            self._hover_depth = max(0, self._hover_depth - 1)
+            self._sync_reveal()
+        elif kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            # Let the focus change settle before deciding whether focus is still inside.
+            QTimer.singleShot(0, self, self._sync_reveal)
+        return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
         if event.key() == Qt.Key.Key_Delete:
@@ -2119,11 +2228,11 @@ class QuickRemindApp(QObject):
         top = QFrame(central)
         top.setObjectName("headerPanel")
         top_lay = QVBoxLayout(top)
-        top_lay.setContentsMargins(20, 16, 20, 14)
+        top_lay.setContentsMargins(20, 16, 20, 12)
         top_lay.setSpacing(12)
 
         title_row = QHBoxLayout()
-        title_row.setSpacing(10)
+        title_row.setSpacing(8)
         title_row.addWidget(make_icon_label(22))
         app_title = QLabel("QuickRemind")
         app_title.setObjectName("appTitle")
@@ -2143,14 +2252,14 @@ class QuickRemindApp(QObject):
         add_frame = QFrame(top)
         add_frame.setObjectName("addPanel")
         add_lay = QVBoxLayout(add_frame)
-        add_lay.setContentsMargins(12, 10, 12, 10)
+        add_lay.setContentsMargins(12, 12, 12, 12)
         add_lay.setSpacing(6)
 
         add_row = QHBoxLayout()
         add_row.setSpacing(8)
         self.list_add_input = HighlightedLineEdit(
             placeholder="Add a reminder or note…  e.g. Call dentist in 2 weeks",
-            font_size=11,
+            font_size=FONT_SIZE_BODY,
         )
         add_row.addWidget(self.list_add_input, 1)
         self.list_add_btn = make_button("Add", "primary", add_frame)
@@ -2178,8 +2287,8 @@ class QuickRemindApp(QObject):
         self.list_content = QWidget()
         self.list_content.setObjectName("pageRoot")
         self.list_cards_layout = QVBoxLayout(self.list_content)
-        self.list_cards_layout.setContentsMargins(18, 14, 18, 20)
-        self.list_cards_layout.setSpacing(8)
+        self.list_cards_layout.setContentsMargins(24, 4, 24, 16)
+        self.list_cards_layout.setSpacing(0)
         self.list_cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.list_scroll.setWidget(self.list_content)
         root_lay.addWidget(self.list_scroll, 1)
@@ -2360,12 +2469,12 @@ class QuickRemindApp(QObject):
         else:
             card.setObjectName("card")
         card_lay = QHBoxLayout(card)
-        card_lay.setContentsMargins(14, 11, 12, 11)
+        card_lay.setContentsMargins(12, 10, 12, 10)
         card_lay.setSpacing(12)
 
         # Left text column
         text_col = QVBoxLayout()
-        text_col.setSpacing(3)
+        text_col.setSpacing(4)
         title = QLabel(row["title"])
         if completed:
             title.setObjectName("completedTitle")
@@ -2405,9 +2514,10 @@ class QuickRemindApp(QObject):
 
         # Right action buttons
         btn_col = QHBoxLayout()
-        btn_col.setSpacing(5)
+        btn_col.setSpacing(6)
         btn_col.setAlignment(Qt.AlignmentFlag.AlignTop)
 
+        reveal_buttons: list[QWidget] = []
         if completed:
             undo_btn = make_button("Undo", "rowAction", card)
             undo_btn.clicked.connect(lambda _c=False, i=rid: self._uncomplete_from_list(i))
@@ -2431,9 +2541,14 @@ class QuickRemindApp(QObject):
             edit_btn.clicked.connect(lambda _c=False, r=row: self._edit_from_list(r))
             btn_col.addWidget(edit_btn)
 
+            # Secondary actions show on hover or keyboard focus; Done and Delete stay visible.
+            reveal_buttons = [tomorrow_btn, date_btn, edit_btn]
+
         delete_btn = make_button("Delete", "dangerCompact", card)
         delete_btn.clicked.connect(lambda _c=False, r=row: self._delete_from_list(r))
         btn_col.addWidget(delete_btn)
+        if reveal_buttons:
+            card.set_reveal_widgets(reveal_buttons)
 
         card_lay.addLayout(btn_col)
         return card
@@ -2607,7 +2722,7 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(get_app_icon(False))
     app.setStyle("Fusion")
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(app_font(FONT_SIZE_BODY))
     initial_theme = detect_system_theme()
     apply_theme_to_app(app, initial_theme)
 
