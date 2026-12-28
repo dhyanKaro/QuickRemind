@@ -26,9 +26,11 @@ from core import (  # noqa: E402
     DATEPARSER_IMPORT_ERROR,
     DB_PATH,
     DEFAULT_REMINDER_TIME,
+    LIST_BUCKETS,
     ParsedEntry,
     RecurrenceRule,
     ReminderStore,
+    classify_due_bucket,
     format_due_datetime,
     log_error,
     parse_date_input,
@@ -639,6 +641,12 @@ def build_stylesheet(theme_name: str = "light") -> str:
     QLabel#muted, QLabel#hint {{
         color: {t['text_secondary']};
         font-size: 12px;
+    }}
+    QLabel#listSectionHeader {{
+        color: {t['text_muted']};
+        font-size: 12px;
+        font-weight: 600;
+        padding: 2px 2px 4px 2px;
     }}
     QLabel#cardTitle {{
         font-size: 14px;
@@ -2464,9 +2472,11 @@ class QuickRemindApp(QObject):
 
         now = datetime.now()
         pending = self.store.all_pending()
-        overdue_count = sum(
-            1 for r in pending if r["due_at"] is not None and datetime.fromisoformat(r["due_at"]) <= now
-        )
+        buckets: dict[str, list] = {key: [] for key in LIST_BUCKETS}
+        for row in pending:
+            due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
+            buckets[classify_due_bucket(due, now)].append(row)
+        overdue_count = len(buckets["overdue"])
         if not pending:
             count_text = "0 entries"
         elif overdue_count:
@@ -2494,8 +2504,28 @@ class QuickRemindApp(QObject):
             self._settle_list_scroll(0)
             return
 
-        for row in pending:
-            self.list_cards_layout.addWidget(self._build_list_card(row, now=now, completed=False))
+        section_labels = {
+            "overdue": "Overdue",
+            "today": "Today",
+            "tomorrow": "Tomorrow",
+            "upcoming": "Upcoming",
+            "no_date": "No date",
+        }
+        for key in LIST_BUCKETS:
+            rows = buckets[key]
+            if not rows:
+                continue
+            if self.list_cards_layout.count():
+                self.list_cards_layout.addSpacing(8)
+            header = QLabel(section_labels[key])
+            header.setObjectName("listSectionHeader")
+            header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            header.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.list_cards_layout.addWidget(header)
+            for row in rows:
+                self.list_cards_layout.addWidget(
+                    self._build_list_card(row, now=now, completed=False)
+                )
 
         if self.show_completed_checkbox.isChecked():
             completed_rows = self.store.recent_completed(limit=25)

@@ -39,6 +39,8 @@ Editing an entry's schedule also rejects past times; changing only the text of a
 Closing a popup never deletes or completes your reminder.
 
 Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
+Pending entries in the one list are grouped under subtle headers (Overdue, Today, Tomorrow, Upcoming, No date);
+empty groups are hidden, and Recently completed stays as its own section.
 Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.
 Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
 Focus a list card and press Delete (or click Delete) to remove that entry immediately; an Undo toast stays for about 6 seconds to restore it.

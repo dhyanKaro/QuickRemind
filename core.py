@@ -246,6 +246,29 @@ def format_due_datetime(due: Optional[datetime], now: Optional[datetime] = None)
     return f"{due.strftime('%a, %b')} {due.day}, {due.year} at {clock}"
 
 
+LIST_BUCKETS = ("overdue", "today", "tomorrow", "upcoming", "no_date")
+
+
+def classify_due_bucket(due_at: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """Classify a due datetime into the list's section buckets.
+
+    Overdue wins for anything due at or before ``now`` (including earlier times
+    today). Future dated entries are Today (same calendar day), Tomorrow (next
+    calendar day), or Upcoming (later). Undated entries are No date.
+    """
+    if due_at is None:
+        return "no_date"
+    now = now or datetime.now()
+    if due_at <= now:
+        return "overdue"
+    day_offset = (due_at.date() - now.date()).days
+    if day_offset == 0:
+        return "today"
+    if day_offset == 1:
+        return "tomorrow"
+    return "upcoming"
+
+
 def parse_number(value: str) -> Optional[int]:
     cleaned = value.lower().strip().replace("-", " ")
     if cleaned.isdigit():

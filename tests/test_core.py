@@ -884,6 +884,43 @@ class LocalTimeAndDstTests(unittest.TestCase):
                 store.close()
 
 
+class ListBucketClassificationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.now = datetime(2026, 12, 27, 16, 0, 0)
+
+    def test_classify_due_bucket_boundaries(self) -> None:
+        # due <= now is overdue, including the exact boundary and earlier same day.
+        self.assertEqual(core.classify_due_bucket(self.now, self.now), "overdue")
+        self.assertEqual(
+            core.classify_due_bucket(self.now - timedelta(seconds=1), self.now), "overdue"
+        )
+        self.assertEqual(
+            core.classify_due_bucket(datetime(2026, 12, 27, 0, 0, 0), self.now), "overdue"
+        )
+        # Future same calendar day is Today, beginning one second after now.
+        self.assertEqual(
+            core.classify_due_bucket(self.now + timedelta(seconds=1), self.now), "today"
+        )
+        self.assertEqual(
+            core.classify_due_bucket(datetime(2026, 12, 27, 23, 59, 59), self.now), "today"
+        )
+        # Next calendar day, regardless of clock time, is Tomorrow.
+        self.assertEqual(
+            core.classify_due_bucket(datetime(2026, 12, 28, 0, 0, 0), self.now), "tomorrow"
+        )
+        self.assertEqual(
+            core.classify_due_bucket(datetime(2026, 12, 28, 23, 59, 59), self.now), "tomorrow"
+        )
+        # Later calendar days and undated entries.
+        self.assertEqual(
+            core.classify_due_bucket(datetime(2026, 12, 29, 0, 0, 0), self.now), "upcoming"
+        )
+        self.assertEqual(core.classify_due_bucket(None, self.now), "no_date")
+        self.assertEqual(
+            core.LIST_BUCKETS, ("overdue", "today", "tomorrow", "upcoming", "no_date")
+        )
+
+
 class QtUiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -1274,6 +1311,119 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.qapp.processEvents()
                 self.assertEqual(len(store.all_pending()), 3)
                 self.assertIs(self.qapp.focusWidget(), add_input)
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_list_section_headers_group_pending_entries_in_order(self) -> None:
+        fixed_now = datetime(2026, 12, 27, 16, 0, 0)
+
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "sections.sqlite3", auto_backup=False)
+            store.add("Later entry", due=datetime(2026, 12, 30, 9, 0, 0), now=fixed_now)
+            store.add("Undated entry", due=None, now=fixed_now)
+            store.add("Today entry", due=datetime(2026, 12, 27, 17, 0, 0), now=fixed_now)
+            store.add("Overdue later", due=datetime(2026, 12, 27, 15, 0, 0), now=fixed_now)
+            store.add("Tomorrow entry", due=datetime(2026, 12, 28, 10, 0, 0), now=fixed_now)
+            store.add("Overdue earlier", due=datetime(2026, 12, 27, 14, 0, 0), now=fixed_now)
+            completed_id = store.add(
+                "Completed entry", due=datetime(2026, 12, 27, 12, 0, 0), now=fixed_now
+            )
+            store.complete(completed_id, now=fixed_now)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                with mock.patch.object(app, "datetime", _FixedDateTime):
+                    qr.show_list_window()
+                    self.qapp.processEvents()
+
+                    def _layout_tokens() -> list[str]:
+                        tokens: list[str] = []
+                        for i in range(qr.list_cards_layout.count()):
+                            widget = qr.list_cards_layout.itemAt(i).widget()
+                            if widget is None:
+                                continue
+                            if isinstance(widget, app.ListCard):
+                                title_label = next(
+                                    lbl
+                                    for lbl in widget.findChildren(app.QLabel)
+                                    if lbl.objectName()
+                                    in ("cardTitle", "cardTitleOverdue", "completedTitle")
+                                )
+                                tokens.append(f"card:{title_label.text()}")
+                            elif isinstance(widget, app.QLabel):
+                                tokens.append(f"label:{widget.objectName()}:{widget.text()}")
+                        return tokens
+
+                    self.assertEqual(
+                        _layout_tokens(),
+                        [
+                            "label:listSectionHeader:Overdue",
+                            "card:Overdue earlier",
+                            "card:Overdue later",
+                            "label:listSectionHeader:Today",
+                            "card:Today entry",
+                            "label:listSectionHeader:Tomorrow",
+                            "card:Tomorrow entry",
+                            "label:listSectionHeader:Upcoming",
+                            "card:Later entry",
+                            "label:listSectionHeader:No date",
+                            "card:Undated entry",
+                        ],
+                    )
+                    headers = [
+                        qr.list_cards_layout.itemAt(i).widget()
+                        for i in range(qr.list_cards_layout.count())
+                        if qr.list_cards_layout.itemAt(i).widget() is not None
+                        and qr.list_cards_layout.itemAt(i).widget().objectName()
+                        == "listSectionHeader"
+                    ]
+                    for header in headers:
+                        self.assertEqual(header.focusPolicy(), app.Qt.FocusPolicy.NoFocus)
+                        self.assertTrue(
+                            header.testAttribute(app.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                        )
+
+                    # Showing completed keeps the existing Recently completed header.
+                    qr.show_completed_checkbox.setChecked(True)
+                    self.qapp.processEvents()
+                    completed_labels = [
+                        qr.list_cards_layout.itemAt(i).widget()
+                        for i in range(qr.list_cards_layout.count())
+                        if qr.list_cards_layout.itemAt(i).widget() is not None
+                        and isinstance(qr.list_cards_layout.itemAt(i).widget(), app.QLabel)
+                        and qr.list_cards_layout.itemAt(i).widget().text()
+                        == "Recently completed"
+                    ]
+                    self.assertEqual(len(completed_labels), 1)
+                    self.assertEqual(completed_labels[0].objectName(), "muted")
+                    self.assertEqual(
+                        qr.list_cards_layout.itemAt(
+                            qr.list_cards_layout.count() - 2
+                        ).widget().text(),
+                        "Recently completed",
+                    )
+
+                    # Empty buckets omit their headers (remove Today and Upcoming entries).
+                    for row in store.all_pending():
+                        if row["title"] in ("Today entry", "Later entry"):
+                            store.delete(int(row["id"]))
+                    qr.refresh_list_window()
+                    self.qapp.processEvents()
+                    labels = [token for token in _layout_tokens() if token.startswith("label:")]
+                    self.assertEqual(
+                        labels,
+                        [
+                            "label:listSectionHeader:Overdue",
+                            "label:listSectionHeader:Tomorrow",
+                            "label:listSectionHeader:No date",
+                            "label:muted:Recently completed",
+                        ],
+                    )
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()
