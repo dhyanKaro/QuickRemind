@@ -615,6 +615,37 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_delete_and_restore_entry_preserves_exact_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "restore.sqlite3", auto_backup=False)
+            try:
+                t0 = datetime(2026, 12, 27, 12, 0, 0)
+                due = datetime(2026, 12, 28, 9, 0, 0)
+                rule = core.RecurrenceRule(freq="daily", time_str="09:00")
+                rid = store.add("Exact restore", due=due, recurrence=rule, now=t0)
+                store.due_for_alert(datetime(2026, 12, 29, 10, 0, 0), catch_up=True)
+                store.acknowledge_popup_closed([rid])
+                before = dict(store.get(rid))
+                self.assertEqual(before["status"], "pending")
+                self.assertIsNotNone(before["last_alerted_at"])
+                self.assertEqual(before["acknowledged_due_at"], before["due_at"])
+
+                store.delete(rid)
+                self.assertIsNone(store.get(rid))
+                self.assertEqual(store.restore_entry(before), rid)
+                self.assertEqual(dict(store.get(rid)), before)
+
+                done_id = store.add("Completed restore", due=due, now=t0)
+                store.complete(done_id, now=datetime(2026, 12, 28, 9, 30, 0))
+                done_before = dict(store.get(done_id))
+                self.assertEqual(done_before["status"], "completed")
+                self.assertIsNotNone(done_before["completed_at"])
+                store.delete(done_id)
+                self.assertEqual(store.restore_entry(done_before), done_id)
+                self.assertEqual(dict(store.get(done_id)), done_before)
+            finally:
+                store.close()
+
     def test_v1_schema_migration_preserves_data_and_creates_backup(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "legacy.sqlite3"
@@ -999,11 +1030,11 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
-    def test_delete_key_on_focused_list_card_requests_deletion(self) -> None:
+    def test_delete_key_on_focused_list_card_uses_undo_path(self) -> None:
         from PySide6.QtGui import QKeyEvent
 
         with tempfile.TemporaryDirectory() as temp:
-            store = core.ReminderStore(Path(temp) / "delete-key.sqlite3")
+            store = core.ReminderStore(Path(temp) / "delete-key.sqlite3", auto_backup=False)
             first_id = store.add("First delete-key entry")
             second_id = store.add("Second delete-key entry")
             qr = app.QuickRemindApp(store=store, start_services=False)
@@ -1018,44 +1049,108 @@ class QtUiSmokeTests(unittest.TestCase):
                             return widget
                     return None
 
+                def _press_delete(card) -> None:
+                    card.setFocus()
+                    self.qapp.processEvents()
+                    delete_key = QKeyEvent(
+                        app.QEvent.Type.KeyPress,
+                        app.Qt.Key.Key_Delete,
+                        app.Qt.KeyboardModifier.NoModifier,
+                    )
+                    app.QApplication.sendEvent(card, delete_key)
+                    self.qapp.processEvents()
+
+                # Delete key removes immediately and exposes the same Undo toast as the button.
                 first_card = _card_for(first_id)
                 self.assertIsNotNone(first_card)
                 self.assertEqual(first_card.focusPolicy(), app.Qt.FocusPolicy.StrongFocus)
-                first_card.setFocus()
-                self.qapp.processEvents()
-
-                delete_key = QKeyEvent(
-                    app.QEvent.Type.KeyPress,
-                    app.Qt.Key.Key_Delete,
-                    app.Qt.KeyboardModifier.NoModifier,
+                _press_delete(first_card)
+                self.assertIsNone(store.get(first_id))
+                self.assertIsNotNone(store.get(second_id))
+                self.assertIsNotNone(qr.toast_window)
+                undo_btn = next(
+                    b for b in qr.toast_window.findChildren(app.QPushButton) if b.text() == "Undo"
                 )
-                # Answering No keeps the entry.
-                with mock.patch.object(
-                    app.QMessageBox,
-                    "question",
-                    return_value=app.QMessageBox.StandardButton.No,
-                ):
-                    app.QApplication.sendEvent(first_card, delete_key)
+                undo_btn.click()
                 self.qapp.processEvents()
                 self.assertIsNotNone(store.get(first_id))
+                self.assertEqual(store.get(first_id)["title"], "First delete-key entry")
 
-                # Answering Yes deletes only that card's entry.
+                # Deleting the other card leaves the first entry untouched.
                 second_card = _card_for(second_id)
                 self.assertIsNotNone(second_card)
-                delete_key = QKeyEvent(
-                    app.QEvent.Type.KeyPress,
-                    app.Qt.Key.Key_Delete,
-                    app.Qt.KeyboardModifier.NoModifier,
-                )
-                with mock.patch.object(
-                    app.QMessageBox,
-                    "question",
-                    return_value=app.QMessageBox.StandardButton.Yes,
-                ):
-                    app.QApplication.sendEvent(second_card, delete_key)
-                self.qapp.processEvents()
+                _press_delete(second_card)
                 self.assertIsNone(store.get(second_id))
                 self.assertIsNotNone(store.get(first_id))
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_delete_undo_round_trip_and_expiry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "undo.sqlite3", auto_backup=False)
+            due = datetime.now() + timedelta(days=2)
+            rule = core.RecurrenceRule(freq="weekly", time_str="09:30")
+            rid = store.add(
+                "Undo round trip",
+                due=due,
+                recurrence=rule,
+                now=datetime(2026, 12, 27, 12, 0, 0),
+            )
+            completed_id = store.add(
+                "Undo completed",
+                due=due,
+                now=datetime(2026, 12, 27, 12, 0, 0),
+            )
+            store.complete(completed_id, now=datetime(2026, 12, 27, 12, 5, 0))
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                qr.show_list_window()
+                self.qapp.processEvents()
+
+                def _undo_button():
+                    self.assertIsNotNone(qr.toast_window)
+                    return next(
+                        b
+                        for b in qr.toast_window.findChildren(app.QPushButton)
+                        if b.text() == "Undo"
+                    )
+
+                before = dict(store.get(rid))
+                qr._delete_from_list(store.get(rid))
+                self.qapp.processEvents()
+                self.assertIsNone(store.get(rid))
+                _undo_button().click()
+                self.qapp.processEvents()
+                self.assertEqual(dict(store.get(rid)), before)
+                self.assertIsNone(qr.toast_window)
+                self.assertIsNone(qr._pending_undo)
+
+                completed_before = dict(store.get(completed_id))
+                qr._delete_from_list(store.get(completed_id))
+                self.qapp.processEvents()
+                self.assertIsNone(store.get(completed_id))
+                _undo_button().click()
+                self.qapp.processEvents()
+                self.assertEqual(dict(store.get(completed_id)), completed_before)
+                self.assertEqual(store.get(completed_id)["status"], "completed")
+                self.assertIsNotNone(store.get(completed_id)["completed_at"])
+
+                # Once the toast expires, the undo snapshot is discarded and stale callbacks no-op.
+                with mock.patch.object(app, "UNDO_TOAST_DURATION_MS", 80):
+                    qr._delete_from_list(store.get(rid))
+                    self.qapp.processEvents()
+                    self.assertIsNone(store.get(rid))
+                    self.assertIsNotNone(qr._pending_undo)
+                    token = qr._pending_undo[0]
+                    self.assertTrue(
+                        _pump(self.qapp, lambda: qr.toast_window is None, timeout=1.5),
+                        "Undo toast did not auto-close",
+                    )
+                    self.assertIsNone(qr._pending_undo)
+                    qr._undo_delete(token)
+                    self.qapp.processEvents()
+                    self.assertIsNone(store.get(rid))
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()
@@ -1222,14 +1317,9 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.assertEqual(store.get(ids[27])["title"], "Edited entry")
                 self.assertEqual(bar.value(), 300)
 
-                # Delete removes the entry and keeps the scroll offset.
+                # Delete removes the entry immediately and keeps the scroll offset.
                 row = store.get(ids[28])
-                with mock.patch.object(
-                    app.QMessageBox,
-                    "question",
-                    return_value=app.QMessageBox.StandardButton.Yes,
-                ):
-                    qr._delete_from_list(row)
+                qr._delete_from_list(row)
                 self.qapp.processEvents()
                 self.assertIsNone(store.get(ids[28]))
                 self.assertEqual(bar.value(), 300)

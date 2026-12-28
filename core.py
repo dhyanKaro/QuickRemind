@@ -1504,6 +1504,34 @@ class ReminderStore:
             self.conn.commit()
         self._notify()
 
+    def restore_entry(self, snapshot: dict[str, Any]) -> int:
+        """Reinsert a deleted entry with its original id and every stored field intact."""
+        rid = int(snapshot["id"])
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO reminders (
+                    id, title, due_at, recurrence, created_at, status,
+                    last_alerted_at, acknowledged_due_at, completed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rid,
+                    snapshot["title"],
+                    snapshot["due_at"],
+                    snapshot["recurrence"],
+                    snapshot["created_at"],
+                    snapshot["status"],
+                    snapshot["last_alerted_at"],
+                    snapshot["acknowledged_due_at"],
+                    snapshot["completed_at"],
+                ),
+            )
+            self.conn.commit()
+        self._notify()
+        return rid
+
     def complete(self, reminder_id: int, now: Optional[datetime] = None) -> Optional[datetime]:
         """Complete an entry.
 

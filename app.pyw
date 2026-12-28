@@ -125,6 +125,8 @@ APP_USER_MODEL_ID = "QuickRemind.App.0.3"
 
 POLL_INTERVAL_MS = 2000
 SLEEP_GAP_THRESHOLD_SECONDS = 25.0
+TOAST_DURATION_MS = 2400
+UNDO_TOAST_DURATION_MS = 6000
 
 
 class _Win32Api:
@@ -1413,7 +1415,13 @@ class EditEntryDialog(QDialog):
 # ---------------------------------------------------------------------------
 
 class ToastWindow(QWidget):
-    def __init__(self, title: str, subtitle: str):
+    def __init__(
+        self,
+        title: str,
+        subtitle: str,
+        action_text: Optional[str] = None,
+        on_action: Optional[Callable[[], None]] = None,
+    ):
         super().__init__(None)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -1434,17 +1442,34 @@ class ToastWindow(QWidget):
         apply_contact_shadow(card, blur=22, y_offset=6, alpha=90)
         outer.addWidget(card)
 
-        lay = QVBoxLayout(card)
+        lay = QHBoxLayout(card)
         lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(2)
+        lay.setSpacing(12)
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
         t = QLabel(title)
         t.setStyleSheet("font-size: 13px; font-weight: 600;")
         t.setWordWrap(True)
-        lay.addWidget(t)
+        text_col.addWidget(t)
         s = QLabel(subtitle)
         s.setStyleSheet("font-size: 12px; color: #C5D0DC;")
         s.setWordWrap(True)
-        lay.addWidget(s)
+        text_col.addWidget(s)
+        lay.addLayout(text_col, 1)
+
+        self.action_button: Optional[QPushButton] = None
+        if action_text and on_action is not None:
+            action_btn = QPushButton(action_text, card)
+            action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            action_btn.setStyleSheet(
+                "QPushButton { background: #2D3B4B; color: #FFFFFF; border: 1px solid #4A5D73;"
+                " border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 600; }"
+                "QPushButton:hover { background: #3A4B60; }"
+                "QPushButton:pressed { background: #253240; }"
+            )
+            action_btn.clicked.connect(lambda _checked=False: on_action())
+            lay.addWidget(action_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.action_button = action_btn
 
         self.setFixedWidth(380)
         self.adjustSize()
@@ -1554,6 +1579,7 @@ class QuickRemindApp(QObject):
         self.due_window: Optional[QWidget] = None
         self.list_window: Optional[QWidget] = None
         self.toast_window: Optional[ToastWindow] = None
+        self._pending_undo: Optional[tuple[object, dict]] = None
 
         self.displayed_due_ids: set[int] = set()
         self.native_events_log: list[str] = []
@@ -1862,26 +1888,56 @@ class QuickRemindApp(QObject):
 
     # --- Toast ---
 
-    def _show_toast(self, title: str, subtitle: str) -> None:
+    def _show_toast(
+        self,
+        title: str,
+        subtitle: str,
+        action_text: Optional[str] = None,
+        on_action: Optional[Callable[[], None]] = None,
+        duration_ms: int = TOAST_DURATION_MS,
+    ) -> Optional[ToastWindow]:
         try:
             if self.toast_window is not None:
-                self.toast_window.close()
-                self.toast_window.deleteLater()
-            toast = ToastWindow(title, subtitle)
+                previous = self.toast_window
+                self.toast_window = None
+                self._pending_undo = None
+                previous.close()
+                previous.deleteLater()
+            toast = ToastWindow(title, subtitle, action_text=action_text, on_action=on_action)
             self.toast_window = toast
             toast.show()
-            QTimer.singleShot(2400, lambda t=toast: self._close_toast(t))
+            QTimer.singleShot(duration_ms, lambda t=toast: self._close_toast(t))
+            return toast
         except Exception as exc:
             log_error(f"Toast failed: {exc}")
+            return None
 
     def _close_toast(self, toast: ToastWindow) -> None:
         try:
             if self.toast_window is toast:
                 self.toast_window = None
+                self._pending_undo = None
             toast.close()
             toast.deleteLater()
         except Exception:
             pass
+
+    def _undo_delete(self, token: object) -> None:
+        pending = self._pending_undo
+        if pending is None or pending[0] is not token:
+            return
+        snapshot = pending[1]
+        self._pending_undo = None
+        try:
+            self.store.restore_entry(snapshot)
+        except Exception as exc:
+            log_error(f"Undo delete failed: {exc}")
+            return
+        if self.toast_window is not None:
+            self._close_toast(self.toast_window)
+        if self.list_window is not None and self.list_window.isVisible():
+            self.refresh_list_window()
+        self._refresh_tray_state()
 
     # --- 1. Quick Capture Floating Window (Ctrl + Alt + Space) ---
 
@@ -2610,21 +2666,25 @@ class QuickRemindApp(QObject):
 
     def _delete_from_list(self, row) -> None:
         rid = int(row["id"])
-        parent = self.list_window if self.list_window is not None else None
-        answer = QMessageBox.question(
-            parent,
-            "Delete entry",
-            f"Delete “{row['title']}”?\n\nThis cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        stored = self.store.get(rid)
+        if stored is None:
             return
+        snapshot = dict(stored)
         self.store.delete(rid)
         if rid in self.displayed_due_ids:
             self.displayed_due_ids.discard(rid)
             self._refresh_open_due_window()
         self.refresh_list_window()
+        token = object()
+        toast = self._show_toast(
+            f"Deleted “{snapshot['title']}”",
+            f"Undo within {UNDO_TOAST_DURATION_MS // 1000} seconds",
+            action_text="Undo",
+            on_action=lambda: self._undo_delete(token),
+            duration_ms=UNDO_TOAST_DURATION_MS,
+        )
+        if toast is not None:
+            self._pending_undo = (token, snapshot)
 
     # --- Clean Shutdown ---
 
@@ -2645,6 +2705,7 @@ class QuickRemindApp(QObject):
 
     def shutdown(self) -> None:
         self._shutting_down = True
+        self._pending_undo = None
         try:
             self._poll_timer.stop()
         except Exception:
