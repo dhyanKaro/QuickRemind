@@ -31,6 +31,8 @@ from core import (  # noqa: E402
     DB_PATH,
     DEFAULT_REMINDER_TIME,
     LIST_BUCKETS,
+    LOG_PATH,
+    DatabaseCorruptionError,
     ParsedEntry,
     RecurrenceRule,
     ReminderStore,
@@ -102,7 +104,7 @@ except Exception as _qt_exc:  # pragma: no cover
     try:
         ctypes.windll.user32.MessageBoxW(
             0,
-            f"QuickRemind is missing required packages (PySide6).\n\nRun install.bat again.\n\n{_qt_exc}",
+            f"QuickRemind is missing required packages (PySide6).\n\nIf you are running from source, run install.bat again.\n\n{_qt_exc}",
             "QuickRemind",
             0x10,
         )
@@ -285,7 +287,10 @@ def get_win32() -> _Win32Api:
 # ---------------------------------------------------------------------------
 
 _ICON_CACHE: dict[bool, QIcon] = {}
-_CHECK_IMAGE_PATH: Optional[Path] = None
+_CHECK_IMAGE_PATHS: dict[str, Path] = {}
+# Optional override for where the generated checkbox checkmark PNG is written.
+# Tests point this at a temporary directory so they never touch real user data.
+_CHECK_IMAGE_DIR: Optional[Path] = None
 
 
 def make_clock_pixmap(size: int, overdue: bool = False) -> QPixmap:
@@ -322,13 +327,20 @@ def get_app_icon(overdue: bool = False) -> QIcon:
     return icon
 
 
-def _ensure_check_image() -> str:
+def _ensure_check_image(directory: Optional[Path] = None) -> str:
     """Generate a crisp white checkmark PNG used by the styled Qt checkbox indicator."""
-    global _CHECK_IMAGE_PATH
-    if _CHECK_IMAGE_PATH is not None and _CHECK_IMAGE_PATH.exists():
-        return _CHECK_IMAGE_PATH.as_posix()
-    APP_DIR.mkdir(parents=True, exist_ok=True)
-    path = APP_DIR / "qt-check.png"
+    if directory is not None:
+        target_dir = Path(directory)
+    elif _CHECK_IMAGE_DIR is not None:
+        target_dir = Path(_CHECK_IMAGE_DIR)
+    else:
+        target_dir = APP_DIR
+    path = target_dir / "qt-check.png"
+    key = str(path)
+    cached = _CHECK_IMAGE_PATHS.get(key)
+    if cached is not None and cached.exists():
+        return cached.as_posix()
+    target_dir.mkdir(parents=True, exist_ok=True)
     pm = QPixmap(32, 32)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -342,7 +354,7 @@ def _ensure_check_image() -> str:
     p.drawLine(QPointF(13.0, 23.2), QPointF(25.0, 9.0))
     p.end()
     pm.save(str(path), "PNG")
-    _CHECK_IMAGE_PATH = path
+    _CHECK_IMAGE_PATHS[key] = path
     return path.as_posix()
 
 
@@ -1843,24 +1855,43 @@ def default_startup_dir() -> Path:
     return base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
+def _frozen_executable() -> Optional[Path]:
+    """Return the running executable path when frozen (PyInstaller), else None."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable)
+    return None
+
+
 def startup_shortcut_spec(
     startup_dir: Optional[Path] = None,
     interpreter_path: Optional[Path] = None,
     script_path: Optional[Path] = None,
+    frozen_exe: Optional[Path] = None,
 ) -> StartupShortcutSpec:
-    """Compute the Startup .lnk path and target matching install.bat.
+    """Compute the Startup .lnk path and target.
 
-    Defaults: ``<APPDATA>\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\QuickRemind.lnk``
+    In a frozen build the shortcut points directly at the QuickRemind
+    executable with no arguments. In a source checkout it matches install.bat:
+    ``<APPDATA>\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\QuickRemind.lnk``
     pointing at ``<repo>\\.venv\\Scripts\\pythonw.exe`` with arguments
     ``"<repo>\\app.pyw"`` and working directory = repo.
     """
+    startup = Path(startup_dir) if startup_dir is not None else default_startup_dir()
+    if interpreter_path is None and script_path is None:
+        exe = Path(frozen_exe) if frozen_exe is not None else _frozen_executable()
+        if exe is not None:
+            return StartupShortcutSpec(
+                link_path=startup / STARTUP_SHORTCUT_FILENAME,
+                target=exe,
+                arguments="",
+                working_dir=exe.parent,
+            )
     script = Path(script_path) if script_path is not None else _HERE / "app.pyw"
     interpreter = (
         Path(interpreter_path)
         if interpreter_path is not None
         else _HERE / ".venv" / "Scripts" / "pythonw.exe"
     )
-    startup = Path(startup_dir) if startup_dir is not None else default_startup_dir()
     return StartupShortcutSpec(
         link_path=startup / STARTUP_SHORTCUT_FILENAME,
         target=interpreter,
@@ -1880,9 +1911,10 @@ def create_startup_shortcut(
     startup_dir: Optional[Path] = None,
     interpreter_path: Optional[Path] = None,
     script_path: Optional[Path] = None,
+    frozen_exe: Optional[Path] = None,
 ) -> Path:
-    """Create QuickRemind.lnk in Startup via WScript.Shell (same target as install.bat)."""
-    spec = startup_shortcut_spec(startup_dir, interpreter_path, script_path)
+    """Create QuickRemind.lnk in Startup via WScript.Shell (exe in frozen builds)."""
+    spec = startup_shortcut_spec(startup_dir, interpreter_path, script_path, frozen_exe)
     if sys.platform != "win32":
         raise RuntimeError("Windows startup shortcuts are only supported on Windows.")
     spec.link_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1900,6 +1932,7 @@ def create_startup_shortcut(
         "$s.Description='QuickRemind background reminder app';"
         "$s.Save()"
     )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     completed = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
         capture_output=True,
@@ -1907,6 +1940,7 @@ def create_startup_shortcut(
         env=env,
         timeout=30,
         check=False,
+        creationflags=creationflags,
     )
     if completed.returncode != 0 or not spec.link_path.exists():
         detail = (completed.stderr or completed.stdout or "").strip()
@@ -3619,6 +3653,23 @@ def startup_window_purpose(is_first_run: bool, want_list: bool, want_capture: bo
     return None
 
 
+def startup_failure_message(exc: BaseException) -> str:
+    """User-facing message shown when QuickRemind cannot open its data or start."""
+    if isinstance(exc, DatabaseCorruptionError):
+        return (
+            "QuickRemind could not open your reminders database because it is damaged, "
+            "and no valid backup was found to restore.\n\n"
+            f"{exc}\n\n"
+            "Your existing files were left untouched. Details were written to:\n"
+            f"{LOG_PATH}"
+        )
+    return (
+        "QuickRemind could not start.\n\n"
+        f"{exc}\n\n"
+        f"Details were written to:\n{LOG_PATH}"
+    )
+
+
 def main() -> None:
     if sys.platform != "win32":
         print("QuickRemind is designed for Windows 11.")
@@ -3645,7 +3696,17 @@ def main() -> None:
     initial_theme = detect_system_theme()
     apply_theme_to_app(app, initial_theme)
 
-    qr = QuickRemindApp(store=None, start_services=True)
+    try:
+        qr = QuickRemindApp(store=None, start_services=True)
+    except Exception as exc:
+        log_error(f"Startup failed: {exc}\n{traceback.format_exc()}")
+        if mutex_handle and mutex_handle != 1 and sys.platform == "win32":
+            try:
+                get_win32().kernel32.CloseHandle(mutex_handle)
+            except Exception:
+                pass
+        QMessageBox.critical(None, APP_NAME, startup_failure_message(exc))
+        return
     qr.theme = initial_theme
     qr._theme_applied = True
     app._quickremind = qr  # type: ignore[attr-defined]  # keep a strong reference

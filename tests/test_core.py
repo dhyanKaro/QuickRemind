@@ -36,6 +36,10 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 app = importlib.util.module_from_spec(spec)
 loader.exec_module(app)
 
+# Keep generated checkbox PNGs out of the real %LOCALAPPDATA%\QuickRemind directory.
+_TEST_CHECK_IMAGE_DIR = tempfile.TemporaryDirectory(prefix="quickremind-check-")
+app._CHECK_IMAGE_DIR = Path(_TEST_CHECK_IMAGE_DIR.name)
+
 
 def _qapp():
     inst = app.QApplication.instance()
@@ -1942,6 +1946,25 @@ class StartupShortcutTests(unittest.TestCase):
         self.assertEqual(default.arguments, f'"{app._HERE / "app.pyw"}"')
         self.assertEqual(default.working_dir, app._HERE)
 
+        # Frozen builds point the shortcut directly at QuickRemind.exe with no arguments.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exe = root / "Programs" / "QuickRemind" / "QuickRemind.exe"
+            frozen = app.startup_shortcut_spec(
+                startup_dir=root / "Startup", frozen_exe=exe
+            )
+            self.assertEqual(frozen.link_path, root / "Startup" / "QuickRemind.lnk")
+            self.assertEqual(frozen.target, exe)
+            self.assertEqual(frozen.arguments, "")
+            self.assertEqual(frozen.working_dir, exe.parent)
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(
+                sys, "executable", str(exe)
+            ):
+                detected = app.startup_shortcut_spec(startup_dir=root / "Startup")
+            self.assertEqual(detected.target, exe)
+            self.assertEqual(detected.arguments, "")
+            self.assertEqual(detected.working_dir, exe.parent)
+
         with tempfile.TemporaryDirectory() as temp:
             with mock.patch.dict(os.environ, {"APPDATA": temp}):
                 expected = (
@@ -1993,6 +2016,54 @@ class StartupShortcutTests(unittest.TestCase):
             self.assertFalse(app.startup_shortcut_exists(startup))
             # Removing again is a harmless no-op.
             self.assertFalse(app.remove_startup_shortcut(startup))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows startup shortcut test")
+    def test_create_frozen_shortcut_points_directly_at_exe(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            startup = root / "Startup"
+            exe = root / "Programs" / "QuickRemind" / "QuickRemind.exe"
+            link = app.create_startup_shortcut(startup_dir=startup, frozen_exe=exe)
+            self.assertEqual(link, startup / "QuickRemind.lnk")
+            self.assertTrue(link.exists())
+
+            env = os.environ.copy()
+            env["QR_LNK_PATH"] = str(link)
+            result = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "$w=New-Object -ComObject WScript.Shell; "
+                    "$s=$w.CreateShortcut($env:QR_LNK_PATH); "
+                    "Write-Output $s.TargetPath; "
+                    "Write-Output $s.Arguments; "
+                    "Write-Output $s.WorkingDirectory",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+                check=True,
+            )
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[0], str(exe))
+            self.assertEqual(lines[1], "")
+            self.assertEqual(lines[2], str(exe.parent))
+
+    def test_startup_failure_messages_mention_log_and_cause(self) -> None:
+        corruption = app.startup_failure_message(
+            core.DatabaseCorruptionError("no valid backup found")
+        )
+        self.assertIn("damaged", corruption)
+        self.assertIn("no valid backup found", corruption)
+        self.assertIn(str(core.LOG_PATH), corruption)
+        self.assertIn("left untouched", corruption)
+
+        generic = app.startup_failure_message(RuntimeError("tray unavailable"))
+        self.assertIn("could not start", generic)
+        self.assertIn("tray unavailable", generic)
+        self.assertIn(str(core.LOG_PATH), generic)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows startup shortcut test")
     def test_tray_toggle_action_and_menu_open_refresh(self) -> None:
@@ -2067,6 +2138,15 @@ class QtUiSmokeTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.qapp = _qapp()
         app.apply_theme_to_app(cls.qapp, "light")
+
+    def test_check_image_uses_injected_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "check-images"
+            first = app._ensure_check_image(target)
+            self.assertEqual(Path(first), target / "qt-check.png")
+            self.assertTrue((target / "qt-check.png").exists())
+            second = app._ensure_check_image(target)
+            self.assertEqual(first, second)
 
     def test_qt_capture_highlight_popup_and_list_flows(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
