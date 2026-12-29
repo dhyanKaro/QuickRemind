@@ -10,6 +10,8 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ## Download & Run (Portable)
 
+**[Download the latest release](https://github.com/dhyanKaro/QuickRemind/releases/latest)** (`QuickRemind-<version>-portable.zip`).
+
 QuickRemind is distributed as a portable folder containing **`QuickRemind.exe`**. No Python installation or administrator rights are needed.
 
 1. Download `QuickRemind-<version>-portable.zip` and extract the whole `QuickRemind` folder somewhere permanent (for example `Documents\QuickRemind` or `%LOCALAPPDATA%\Programs\QuickRemind`). Keep `QuickRemind.exe`, the `_internal` folder, and the `licenses` folder together.
