@@ -33,6 +33,8 @@ DEFAULT_HOTKEY_KEY = "Space"
 LOG_MAX_BYTES = 256 * 1024  # rotate the active log at ~256 KB (one .log.1 backup kept)
 BACKUP_DIR_NAME = "backups"
 KEEP_DAILY_BACKUPS = 7
+EXPORT_FORMAT = "quickremind-reminders"
+EXPORT_VERSION = 1
 
 WEEKDAY_PREFIXES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -2381,6 +2383,47 @@ class ReminderStore:
             self._notify()
         return deleted
 
+    def import_entries(self, entries: list[dict[str, Optional[str]]]) -> int:
+        """Insert pre-validated imported entries with fresh ids in one transaction.
+
+        Existing rows are never modified or deleted; callers validate/sanitize each
+        entry first (see ``parse_import_document``).
+        """
+        if not entries:
+            return 0
+        imported = 0
+        with self.lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                for entry in entries:
+                    self.conn.execute(
+                        """
+                        INSERT INTO reminders (
+                            title, due_at, recurrence, created_at, status,
+                            last_alerted_at, acknowledged_due_at, completed_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry["title"],
+                            entry["due_at"],
+                            entry["recurrence"],
+                            entry["created_at"],
+                            entry["status"],
+                            entry["last_alerted_at"],
+                            entry["acknowledged_due_at"],
+                            entry["completed_at"],
+                        ),
+                    )
+                    imported += 1
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+        if imported:
+            self._notify()
+        return imported
+
     def act(
         self,
         reminder_id: int,
@@ -2402,3 +2445,208 @@ class ReminderStore:
             self.reschedule_preset(reminder_id, action, now=now, tz=tz)
         else:
             raise ValueError(f"Unsupported action: {action}")
+
+
+# --- JSON Export / Import ---
+
+@dataclass(frozen=True)
+class ImportResult:
+    imported: int
+    skipped: int
+
+    def summary(self) -> str:
+        plural = "" if self.imported == 1 else "s"
+        text = f"Imported {self.imported} reminder{plural}."
+        if self.skipped:
+            noun = "entry" if self.skipped == 1 else "entries"
+            text += f" Skipped {self.skipped} malformed {noun}."
+        return text
+
+
+def export_reminders_data(store: "ReminderStore") -> dict[str, Any]:
+    """Serialize every reminder row (pending + completed) into a versioned document."""
+    with store.lock:
+        rows = store.conn.execute("SELECT * FROM reminders ORDER BY id ASC").fetchall()
+    reminders: list[dict[str, Any]] = []
+    for row in rows:
+        raw_recurrence = row["recurrence"]
+        recurrence_value: Any = None
+        if raw_recurrence:
+            try:
+                recurrence_value = json.loads(raw_recurrence)
+            except Exception:
+                recurrence_value = raw_recurrence
+        reminders.append(
+            {
+                "title": row["title"],
+                "due_at": row["due_at"],
+                "recurrence": recurrence_value,
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "last_alerted_at": row["last_alerted_at"],
+                "acknowledged_due_at": row["acknowledged_due_at"],
+                "completed_at": row["completed_at"],
+            }
+        )
+    return {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exported_at": datetime.now().replace(microsecond=0).isoformat(timespec="seconds"),
+        "reminders": reminders,
+    }
+
+
+def export_reminders_to_file(store: "ReminderStore", path: Path) -> int:
+    """Write all reminders as pretty-printed UTF-8 JSON; returns the exported count."""
+    data = export_reminders_data(store)
+    target = Path(path)
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    return len(data["reminders"])
+
+
+_RECURRENCE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+_ALLOWED_RECURRENCE_FREQS = ("daily", "weekdays", "weekly", "monthly", "yearly")
+
+
+def _validate_import_datetime(value: Any, field_name: str) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be an ISO datetime string or null")
+    text = value.strip()
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} is not a valid ISO datetime") from exc
+    if parsed.tzinfo is not None:
+        raise ValueError(f"{field_name} must be naive local time (no UTC offset)")
+    return text
+
+
+def _validate_import_recurrence(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception as exc:
+            raise ValueError("recurrence is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("recurrence must be an object or null")
+    freq = value.get("freq")
+    if freq not in _ALLOWED_RECURRENCE_FREQS:
+        raise ValueError("recurrence.freq is invalid")
+    interval = value.get("interval", 1)
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval < 1:
+        raise ValueError("recurrence.interval must be a positive integer")
+    weekday = value.get("weekday")
+    if weekday is not None and (
+        isinstance(weekday, bool) or not isinstance(weekday, int) or not 0 <= weekday <= 6
+    ):
+        raise ValueError("recurrence.weekday must be 0-6")
+    day_of_month = value.get("day_of_month")
+    if day_of_month is not None and (
+        isinstance(day_of_month, bool)
+        or not isinstance(day_of_month, int)
+        or not 1 <= day_of_month <= 31
+    ):
+        raise ValueError("recurrence.day_of_month must be 1-31")
+    month = value.get("month")
+    if month is not None and (
+        isinstance(month, bool) or not isinstance(month, int) or not 1 <= month <= 12
+    ):
+        raise ValueError("recurrence.month must be 1-12")
+    time_str = value.get("time", "09:00")
+    if not isinstance(time_str, str) or not _RECURRENCE_TIME_RE.match(time_str):
+        raise ValueError("recurrence.time must be HH:MM")
+    rule = RecurrenceRule(
+        freq=freq,
+        interval=interval,
+        weekday=weekday,
+        day_of_month=day_of_month,
+        month=month,
+        time_str=time_str,
+    )
+    return rule.to_json()
+
+
+def _normalize_import_entry(item: Any) -> Optional[dict[str, Optional[str]]]:
+    if not isinstance(item, dict):
+        return None
+    title = item.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    status = item.get("status")
+    if status not in ("pending", "completed"):
+        return None
+    try:
+        created_at = _validate_import_datetime(item.get("created_at"), "created_at")
+        if created_at is None:
+            return None
+        due_at = _validate_import_datetime(item.get("due_at"), "due_at")
+        last_alerted_at = _validate_import_datetime(
+            item.get("last_alerted_at"), "last_alerted_at"
+        )
+        acknowledged_due_at = _validate_import_datetime(
+            item.get("acknowledged_due_at"), "acknowledged_due_at"
+        )
+        completed_at = _validate_import_datetime(item.get("completed_at"), "completed_at")
+        recurrence_json = _validate_import_recurrence(item.get("recurrence"))
+    except ValueError:
+        return None
+    return {
+        "title": title.strip(),
+        "due_at": due_at,
+        "recurrence": recurrence_json,
+        "status": status,
+        "created_at": created_at,
+        "last_alerted_at": last_alerted_at,
+        "acknowledged_due_at": acknowledged_due_at,
+        "completed_at": completed_at,
+    }
+
+
+def parse_import_document(raw_text: str) -> tuple[list[dict[str, Optional[str]]], int]:
+    """Validate an export document; returns (valid normalized entries, skipped count).
+
+    Raises ``ValueError`` for invalid JSON or incompatible document schema/version.
+    Individually malformed entries inside a valid document are skipped and counted.
+    """
+    try:
+        data = json.loads(raw_text)
+    except Exception as exc:
+        raise ValueError(f"Not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Invalid QuickRemind export: expected a JSON object.")
+    if data.get("format") != EXPORT_FORMAT:
+        raise ValueError("Invalid QuickRemind export: missing or unrecognized format.")
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != EXPORT_VERSION:
+        raise ValueError(
+            f"Unsupported QuickRemind export version {version!r} (expected {EXPORT_VERSION})."
+        )
+    raw_reminders = data.get("reminders")
+    if not isinstance(raw_reminders, list):
+        raise ValueError("Invalid QuickRemind export: 'reminders' must be a list.")
+    valid: list[dict[str, Optional[str]]] = []
+    skipped = 0
+    for item in raw_reminders:
+        normalized = _normalize_import_entry(item)
+        if normalized is None:
+            skipped += 1
+        else:
+            valid.append(normalized)
+    return valid, skipped
+
+
+def import_reminders_from_file(store: "ReminderStore", path: Path) -> ImportResult:
+    """Validate and import reminders from a JSON export without touching existing rows.
+
+    A daily backup is triggered before inserting; valid entries receive fresh ids in one
+    transaction and malformed entries are skipped.
+    """
+    raw_text = Path(path).read_text(encoding="utf-8")
+    entries, skipped = parse_import_document(raw_text)
+    store.ensure_daily_backup()
+    imported = store.import_entries(entries)
+    return ImportResult(imported=imported, skipped=skipped)

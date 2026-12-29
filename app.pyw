@@ -36,8 +36,10 @@ from core import (  # noqa: E402
     ReminderStore,
     add_elapsed_local,
     classify_due_bucket,
+    export_reminders_to_file,
     format_due_datetime,
     format_overdue_duration,
+    import_reminders_from_file,
     load_config,
     log_error,
     parse_date_input,
@@ -80,6 +82,7 @@ try:
         QApplication,
         QCheckBox,
         QDialog,
+        QFileDialog,
         QFrame,
         QGraphicsDropShadowEffect,
         QHBoxLayout,
@@ -2296,6 +2299,17 @@ class QuickRemindApp(QObject):
         menu.addAction(self._start_with_windows_action)
         menu.addSeparator()
 
+        export_action = QAction("Export reminders...", menu)
+        export_action.setToolTip("Export all pending and completed reminders to a JSON file")
+        export_action.triggered.connect(lambda _checked=False: self.export_reminders())
+        menu.addAction(export_action)
+
+        import_action = QAction("Import reminders...", menu)
+        import_action.setToolTip("Import reminders from a QuickRemind JSON export without deleting existing ones")
+        import_action.triggered.connect(lambda _checked=False: self.import_reminders())
+        menu.addAction(import_action)
+        menu.addSeparator()
+
         exit_action = QAction("Exit QuickRemind", menu)
         exit_action.setToolTip("Exit QuickRemind completely")
         exit_action.triggered.connect(self.exit_app)
@@ -2347,6 +2361,53 @@ class QuickRemindApp(QObject):
                 warning=True,
             )
             return False
+
+    def export_reminders(self) -> None:
+        default_target = str(self.store.path.parent / "quickremind-export.json")
+        path, _ = QFileDialog.getSaveFileName(
+            None,
+            "Export reminders",
+            default_target,
+            "QuickRemind JSON (*.json);;All files (*)",
+        )
+        if not path:
+            return
+        target = Path(path)
+        if not target.suffix:
+            target = target.with_suffix(".json")
+        try:
+            count = export_reminders_to_file(self.store, target)
+        except Exception as exc:
+            log_error(f"Export reminders failed: {exc}")
+            self._show_tray_message(
+                "Couldn't export reminders. See quickremind.log for details.", warning=True
+            )
+            return
+        noun = "reminder" if count == 1 else "reminders"
+        self._show_toast("Export complete", f"Exported {count} {noun} to {target.name}")
+
+    def import_reminders(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            None,
+            "Import reminders",
+            str(self.store.path.parent),
+            "QuickRemind JSON (*.json);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            result = import_reminders_from_file(self.store, Path(path))
+        except Exception as exc:
+            log_error(f"Import reminders failed: {exc}")
+            self._show_tray_message(
+                "Couldn't import reminders. See quickremind.log for details.", warning=True
+            )
+            return
+        if self.list_window is not None and self.list_window.isVisible():
+            self.refresh_list_window()
+        self._refresh_tray_state()
+        self._show_toast("Import complete", result.summary())
+        QTimer.singleShot(150, lambda: self._check_due(catch_up=False))
 
     def _on_tray_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

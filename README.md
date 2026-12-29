@@ -46,6 +46,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Subtle non-interactive section headers (`Overdue`, `Today`, `Tomorrow`, `Upcoming`, `No date`) group the same single list, appearing only when that group has entries while `Recently completed` keeps its existing section. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Focus a card and press `Delete` (or click **Delete**) to remove it immediately; a toast with an **Undo** button appears for about 6 seconds and restores the exact entry if clicked. Keyboard navigation: `Up`/`Down` move focus between the visible rows in display order and scroll the focused row into view, `Space` toggles Done on the focused card (completing or advancing a recurring entry, or Undo on a completed row), and `Enter` opens Edit for a focused pending card. These keys never hijack typing in the quick-add bar, the Show completed checkbox, or open dialogs. After adding an entry, keyboard focus stays in the quick-add bar so you can type the next one right away. When **Show completed** is checked and completed entries exist, a compact **Clear completed** button appears next to the **Recently completed** header; after a Yes/No confirmation it permanently deletes only completed entries (pending and recurring reminders are never touched) and hides itself when nothing remains. Each row shows **Done** and **Delete**; hover a row (or Tab to it) to reveal **Tomorrow**, **Date…**, and **Edit**. Window resizing is smooth, preview hints wrap cleanly, and controls use a flat Windows 11-style look with the bundled Inter font. The list window remembers its size and position across launches (saved to `%LOCALAPPDATA%\QuickRemind\list_window_state.json`); if a saved position is off-screen after a monitor change it is clamped back on-screen or resets to a centered 780x620 window, while a first launch keeps the default size. Only the main list window is remembered.
 - **Accessible controls**: Key inputs, buttons, checkboxes, dialogs, and row actions expose screen-reader names (with helpful tooltips on tray and icon-style actions) so the capture bar and reminder list work with assistive technology.
 - **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades, a rotating daily backup in `%LOCALAPPDATA%\QuickRemind\backups\` (last 7 kept), and a single-instance guard. On startup QuickRemind runs a SQLite integrity check on an existing database; if it is corrupt, the bad database and any `-wal`/`-shm` sidecars are moved aside as timestamped `*.corrupt-YYYYMMDD-HHMMSS*` files (never deleted) and the newest valid daily backup (or pre-migration backup) is restored automatically. If no valid backup exists, the corrupt files are left untouched and QuickRemind reports a clear error instead of creating an empty database.
+- **Export / Import JSON (format version 1)**: Right-click the tray icon and choose **Export reminders...** to save every pending and completed entry to a UTF-8 JSON file, or **Import reminders...** to merge reminders from a QuickRemind export into your list. Export documents use `"format": "quickremind-reminders"`, `"version": 1`, and include `title`, `due_at`, `recurrence`, `status`, `created_at`, `last_alerted_at`, `acknowledged_due_at`, and `completed_at` for each reminder. Import validates the file, inserts valid entries with fresh ids in one transaction without deleting existing reminders, skips malformed entries with a short summary, triggers a daily backup first, and does nothing if you cancel the file dialog. See [Export / Import JSON Format](#export--import-json-format).
 
 ---
 
@@ -85,7 +86,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 | **`Enter`** (focused pending card in Reminder List) | Open Edit for the focused pending entry |
 | **`Delete`** (focused card in Reminder List) | Delete the focused entry immediately (Undo toast for ~6 seconds) |
 | **Left-click Tray Icon** | Toggle the main reminder list open/hidden |
-| **Right-click Tray Icon** | Open list, open Quick Capture, pause reminders (1 hour or until tomorrow 9:00 AM), resume reminders, toggle **Start with Windows**, or exit QuickRemind |
+| **Right-click Tray Icon** | Open list, open Quick Capture, pause reminders (1 hour or until tomorrow 9:00 AM), resume reminders, toggle **Start with Windows**, **Export reminders...** / **Import reminders...**, or exit QuickRemind |
 
 ---
 
@@ -97,6 +98,34 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **"On the Nth"** (e.g. `on the 15th`) selects the next future occurrence of that day of the month; if this month's day has already passed (or the month has no such day), it moves to the next month that has it.
 - **"End of month"** means the last day of the current month; if that day's time has already passed, it means the last day of next month.
 - **Numeric slash dates** (`12/03/2027` or `12/03`) follow your Windows short-date day/month order (for example `M/d/yyyy` → `MM/DD`, `dd/MM/yyyy` → `DD/MM`), falling back to `MM/DD`. Unambiguous values like `25/12/2027` work in either order, and impossible dates never parse. When both numbers are 12 or less, the preview shows a small note (`Assumes MM/DD` or `Assumes DD/MM`); if a second date-like phrase is left in the title, the preview notes `Another date-like phrase was kept in the text`.
+
+---
+
+## Export / Import JSON Format
+
+**Export reminders...** and **Import reminders...** live in the tray icon's right-click menu. Exports are UTF-8 JSON with format version 1:
+
+```json
+{
+  "format": "quickremind-reminders",
+  "version": 1,
+  "exported_at": "2026-12-29T12:00:00",
+  "reminders": [
+    {
+      "title": "Pay rent",
+      "due_at": "2027-01-01T09:00:00",
+      "recurrence": { "freq": "monthly", "interval": 1, "day_of_month": 1, "time": "09:00" },
+      "status": "pending",
+      "created_at": "2026-12-29T12:00:00",
+      "last_alerted_at": null,
+      "acknowledged_due_at": null,
+      "completed_at": null
+    }
+  ]
+}
+```
+
+`due_at`, `created_at`, `last_alerted_at`, `acknowledged_due_at`, and `completed_at` are naive local ISO datetimes (or `null`); `status` is `pending` or `completed`; `recurrence` is an object (or `null`). Imports require `"format": "quickremind-reminders"` and `"version": 1`, skip malformed entries while reporting how many were imported/skipped, assign fresh ids, and never delete existing reminders.
 
 ---
 

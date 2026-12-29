@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import sqlite3
 import subprocess
@@ -1114,6 +1115,245 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             self.assertEqual(list(Path(temp).glob("broken.corrupt-*")), [])
             self.assertTrue(log_mock.called)
             self.assertIn("no valid backup", str(log_mock.call_args.args[0]).lower())
+
+    def test_export_import_round_trip_preserves_all_fields_and_recurrence(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            source_path = Path(temp) / "source.sqlite3"
+            export_path = Path(temp) / "export.json"
+            target_path = Path(temp) / "target.sqlite3"
+            export_fields = {
+                "title",
+                "due_at",
+                "recurrence",
+                "status",
+                "created_at",
+                "last_alerted_at",
+                "acknowledged_due_at",
+                "completed_at",
+            }
+            source = core.ReminderStore(source_path, auto_backup=False)
+            try:
+                created = datetime(2026, 12, 29, 12, 0, 0)
+                dated_id = source.add(
+                    "Pending dated", due=datetime(2027, 1, 5, 9, 0), now=created
+                )
+                source.add(
+                    "Recurring weekly",
+                    due=datetime(2027, 2, 1, 10, 30),
+                    recurrence=core.RecurrenceRule(
+                        freq="weekly", interval=2, weekday=0, time_str="10:30"
+                    ),
+                    now=created,
+                )
+                done_id = source.add(
+                    "Completed item", due=datetime(2026, 12, 20, 9, 0), now=created
+                )
+                source.complete(done_id, now=datetime(2026, 12, 21, 8, 15))
+                source.add("Undated note", due=None, now=created)
+                # Give the pending entry non-null alert/ack state to prove every field round-trips.
+                alerted = source.due_for_alert(datetime(2027, 1, 5, 10, 0))
+                self.assertEqual([int(r["id"]) for r in alerted], [dated_id])
+                source.acknowledge_popup_closed([dated_id])
+                with source.lock:
+                    source_rows = [
+                        dict(row)
+                        for row in source.conn.execute("SELECT * FROM reminders ORDER BY id").fetchall()
+                    ]
+                count = core.export_reminders_to_file(source, export_path)
+                self.assertEqual(count, 4)
+            finally:
+                source.close()
+
+            document = json.loads(export_path.read_text(encoding="utf-8"))
+            self.assertEqual(document["format"], core.EXPORT_FORMAT)
+            self.assertEqual(document["version"], core.EXPORT_VERSION)
+            self.assertIn("exported_at", document)
+            self.assertEqual(len(document["reminders"]), 4)
+            for item in document["reminders"]:
+                self.assertEqual(set(item.keys()), export_fields)
+
+            target = core.ReminderStore(target_path, auto_backup=False)
+            try:
+                result = core.import_reminders_from_file(target, export_path)
+                self.assertEqual((result.imported, result.skipped), (4, 0))
+                self.assertEqual(result.summary(), "Imported 4 reminders.")
+                with target.lock:
+                    imported_rows = [
+                        dict(row)
+                        for row in target.conn.execute("SELECT * FROM reminders ORDER BY id").fetchall()
+                    ]
+                self.assertEqual(len(imported_rows), 4)
+                fields = [
+                    "title",
+                    "due_at",
+                    "recurrence",
+                    "status",
+                    "created_at",
+                    "last_alerted_at",
+                    "acknowledged_due_at",
+                    "completed_at",
+                ]
+                for source_row, imported_row in zip(source_rows, imported_rows):
+                    for field in fields:
+                        self.assertEqual(imported_row[field], source_row[field], field)
+                recurring = next(r for r in imported_rows if r["title"] == "Recurring weekly")
+                rule = core.RecurrenceRule.from_json(recurring["recurrence"])
+                self.assertEqual(rule.freq, "weekly")
+                self.assertEqual(rule.interval, 2)
+                self.assertEqual(rule.weekday, 0)
+                self.assertEqual(rule.time_str, "10:30")
+                # Import triggered a daily backup first.
+                backups = list((Path(temp) / "backups").glob("target-????????.sqlite3"))
+                self.assertEqual(len(backups), 1)
+            finally:
+                target.close()
+
+    def test_import_merges_with_existing_rows_using_fresh_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            source_path = Path(temp) / "merge_source.sqlite3"
+            export_path = Path(temp) / "merge.json"
+            target_path = Path(temp) / "merge_target.sqlite3"
+            source = core.ReminderStore(source_path, auto_backup=False)
+            try:
+                source.add("Imported one", due=datetime(2027, 3, 1, 9, 0))
+                source.add("Imported two")
+                core.export_reminders_to_file(source, export_path)
+            finally:
+                source.close()
+
+            target = core.ReminderStore(target_path, auto_backup=False)
+            try:
+                existing_id = target.add("Existing keep", due=datetime(2027, 2, 1, 8, 0))
+                with target.lock:
+                    existing_before = dict(
+                        target.conn.execute(
+                            "SELECT * FROM reminders WHERE id = ?", (existing_id,)
+                        ).fetchone()
+                    )
+                result = core.import_reminders_from_file(target, export_path)
+                self.assertEqual((result.imported, result.skipped), (2, 0))
+                with target.lock:
+                    rows = [
+                        dict(row)
+                        for row in target.conn.execute("SELECT * FROM reminders ORDER BY id").fetchall()
+                    ]
+                    existing_after = dict(
+                        target.conn.execute(
+                            "SELECT * FROM reminders WHERE id = ?", (existing_id,)
+                        ).fetchone()
+                    )
+                self.assertEqual(existing_after, existing_before)
+                self.assertEqual(len(rows), 3)
+                self.assertEqual(rows[0]["title"], "Existing keep")
+                imported = rows[1:]
+                self.assertEqual([r["title"] for r in imported], ["Imported one", "Imported two"])
+                self.assertTrue(all(int(r["id"]) > existing_id for r in imported))
+                self.assertEqual(len({int(r["id"]) for r in rows}), 3)
+            finally:
+                target.close()
+
+    def test_import_rejects_invalid_json_and_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            target = core.ReminderStore(Path(temp) / "reject.sqlite3", auto_backup=False)
+            try:
+                target.add("Keep me")
+                bad_documents = [
+                    "{not valid json",
+                    "[]",
+                    '{"format": "something-else", "version": 1, "reminders": []}',
+                    '{"format": "quickremind-reminders", "version": 2, "reminders": []}',
+                    '{"format": "quickremind-reminders", "version": 1, "reminders": {}}',
+                    '{"format": "quickremind-reminders", "version": true, "reminders": []}',
+                ]
+                for index, content in enumerate(bad_documents):
+                    bad_path = Path(temp) / f"bad-{index}.json"
+                    bad_path.write_text(content, encoding="utf-8")
+                    with self.subTest(content=content):
+                        with self.assertRaises(ValueError):
+                            core.import_reminders_from_file(target, bad_path)
+                with self.assertRaises(ValueError):
+                    core.parse_import_document("not json")
+                self.assertEqual([r["title"] for r in target.all_pending()], ["Keep me"])
+            finally:
+                target.close()
+
+    def test_import_skips_malformed_entries_and_reports_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            source_path = Path(temp) / "malformed_source.sqlite3"
+            export_path = Path(temp) / "malformed.json"
+            target_path = Path(temp) / "malformed_target.sqlite3"
+            source = core.ReminderStore(source_path, auto_backup=False)
+            try:
+                source.add("Valid first", due=datetime(2027, 4, 1, 9, 0))
+                document = core.export_reminders_data(source)
+            finally:
+                source.close()
+
+            valid_first = document["reminders"][0]
+            valid_second = {
+                "title": "Valid second",
+                "due_at": None,
+                "recurrence": {"freq": "monthly", "interval": 1, "day_of_month": 15, "time": "07:45"},
+                "status": "completed",
+                "created_at": "2026-12-01T09:00:00",
+                "last_alerted_at": None,
+                "acknowledged_due_at": None,
+                "completed_at": "2026-12-02T10:00:00",
+            }
+            bad_entries = [
+                "not an object",
+                {"title": "", "status": "pending", "created_at": "2026-12-01T09:00:00"},
+                {"title": 123, "status": "pending", "created_at": "2026-12-01T09:00:00"},
+                {"title": "Bad status", "status": "dismissed", "created_at": "2026-12-01T09:00:00"},
+                {"title": "Missing created", "status": "pending"},
+                {"title": "Bad created", "status": "pending", "created_at": "not-a-date"},
+                {
+                    "title": "Bad due",
+                    "status": "pending",
+                    "created_at": "2026-12-01T09:00:00",
+                    "due_at": "tomorrow-ish",
+                },
+                {
+                    "title": "Aware due",
+                    "status": "pending",
+                    "created_at": "2026-12-01T09:00:00",
+                    "due_at": "2027-01-01T09:00:00+00:00",
+                },
+                {
+                    "title": "Bad recurrence",
+                    "status": "pending",
+                    "created_at": "2026-12-01T09:00:00",
+                    "recurrence": {"freq": "hourly", "interval": 1, "time": "09:00"},
+                },
+                {
+                    "title": "Bad recurrence time",
+                    "status": "pending",
+                    "created_at": "2026-12-01T09:00:00",
+                    "recurrence": {"freq": "daily", "interval": 1, "time": "25:00"},
+                },
+            ]
+            document["reminders"] = [valid_first, *bad_entries, valid_second]
+            export_path.write_text(json.dumps(document), encoding="utf-8")
+            valid_entries, skipped = core.parse_import_document(export_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(valid_entries), 2)
+            self.assertEqual(skipped, len(bad_entries))
+
+            target = core.ReminderStore(target_path, auto_backup=False)
+            try:
+                result = core.import_reminders_from_file(target, export_path)
+                self.assertEqual((result.imported, result.skipped), (2, len(bad_entries)))
+                self.assertEqual(
+                    result.summary(),
+                    f"Imported 2 reminders. Skipped {len(bad_entries)} malformed entries.",
+                )
+                pending = target.all_pending()
+                self.assertEqual([r["title"] for r in pending], ["Valid first"])
+                completed = target.recent_completed()
+                self.assertEqual([r["title"] for r in completed], ["Valid second"])
+                rule = core.RecurrenceRule.from_json(completed[0]["recurrence"])
+                self.assertEqual((rule.freq, rule.day_of_month, rule.time_str), ("monthly", 15, "07:45"))
+            finally:
+                target.close()
 
     def test_paused_until_persists_across_restart(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -3451,6 +3691,74 @@ class QtUiSmokeTests(unittest.TestCase):
             finally:
                 if qr2 is not None:
                     qr2.shutdown()
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_export_import_actions_cancel_noop_and_tray_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "ui_io.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                store.add("Existing UI entry", due=datetime(2027, 5, 1, 9, 0))
+                menu = qr._build_tray_menu()
+                action_texts = [action.text() for action in menu.actions()]
+                self.assertIn("Export reminders...", action_texts)
+                self.assertIn("Import reminders...", action_texts)
+                export_action = next(
+                    action for action in menu.actions() if action.text() == "Export reminders..."
+                )
+                import_action = next(
+                    action for action in menu.actions() if action.text() == "Import reminders..."
+                )
+
+                export_path = Path(temp) / "ui-export.json"
+                # Cancel export: no file, no toast.
+                with mock.patch.object(
+                    app.QFileDialog, "getSaveFileName", return_value=("", "")
+                ):
+                    export_action.trigger()
+                    self.qapp.processEvents()
+                self.assertFalse(export_path.exists())
+                self.assertIsNone(qr.toast_window)
+
+                with mock.patch.object(
+                    app.QFileDialog,
+                    "getSaveFileName",
+                    return_value=(str(export_path.with_suffix("")), ""),
+                ):
+                    export_action.trigger()
+                    self.qapp.processEvents()
+                self.assertTrue(export_path.exists())
+                self.assertIsNotNone(qr.toast_window)
+                toast_texts = [lbl.text() for lbl in qr.toast_window.findChildren(app.QLabel)]
+                self.assertTrue(any("Exported 1 reminder" in text for text in toast_texts))
+                qr._close_toast(qr.toast_window)
+                self.qapp.processEvents()
+
+                # Cancel import: no-op (no backup triggered, no rows added).
+                with mock.patch.object(
+                    app.QFileDialog, "getOpenFileName", return_value=("", "")
+                ):
+                    import_action.trigger()
+                    self.qapp.processEvents()
+                self.assertEqual([r["title"] for r in store.all_pending()], ["Existing UI entry"])
+                self.assertFalse((Path(temp) / "backups").exists())
+
+                with mock.patch.object(
+                    app.QFileDialog, "getOpenFileName", return_value=(str(export_path), "")
+                ):
+                    import_action.trigger()
+                    self.qapp.processEvents()
+                self.assertEqual(
+                    sorted(r["title"] for r in store.all_pending()),
+                    ["Existing UI entry", "Existing UI entry"],
+                )
+                backups = list((Path(temp) / "backups").glob("ui_io-????????.sqlite3"))
+                self.assertEqual(len(backups), 1)
+                self.assertIsNotNone(qr.toast_window)
+                toast_texts = [lbl.text() for lbl in qr.toast_window.findChildren(app.QLabel)]
+                self.assertTrue(any("Imported 1 reminder" in text for text in toast_texts))
+            finally:
                 qr.shutdown()
                 self.qapp.processEvents()
 
