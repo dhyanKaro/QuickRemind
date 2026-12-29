@@ -2,6 +2,13 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## Unreleased
+
+### Added
+- **README screenshots** of Quick Capture (live date highlighting and preview) and the reminder list (`docs/screenshots/`), plus a test status badge.
+- **GitHub Actions test workflow** (`.github/workflows/tests.yml`) runs the full unittest suite on `windows-latest` with Python 3.14 for every push and pull request.
+- **Optional code signing in `build.ps1`.** `-Sign` Authenticode-signs and timestamps `QuickRemind.exe` with `signtool` using a certificate-store thumbprint (`QUICKREMIND_SIGN_THUMBPRINT`) or PFX file (`QUICKREMIND_SIGN_PFX` + password), verifies the signature, then builds the ZIP. Documented under README "Code signing (optional)".
+
 ## 0.14.0 (2026-12-30)
 
 ### Added

@@ -1,15 +1,57 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    [switch]$SkipZip
+    [switch]$SkipZip,
+    [switch]$Sign
 )
+
+function Find-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($root in @("${env:ProgramFiles(x86)}\Windows Kits\10\bin", "$env:ProgramFiles\Windows Kits\10\bin")) {
+        if (-not (Test-Path $root)) { continue }
+        $found = Get-ChildItem $root -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    return $null
+}
+
+function Invoke-CodeSign([string]$ExePath) {
+    $signtool = Find-SignTool
+    if (-not $signtool) {
+        throw "signtool.exe was not found. Install the Windows SDK signing tools or remove -Sign."
+    }
+    $timestampUrl = if ($env:QUICKREMIND_SIGN_TIMESTAMP_URL) { $env:QUICKREMIND_SIGN_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+    $common = @("sign", "/fd", "SHA256", "/tr", $timestampUrl, "/td", "SHA256")
+    $thumbprint = $env:QUICKREMIND_SIGN_THUMBPRINT
+    $pfx = $env:QUICKREMIND_SIGN_PFX
+    if ($thumbprint) {
+        Write-Host "Signing QuickRemind.exe with certificate thumbprint from the Windows certificate store..."
+        & $signtool @common /sha1 $thumbprint $ExePath
+    } elseif ($pfx) {
+        $pfxPassword = $env:QUICKREMIND_SIGN_PFX_PASSWORD
+        if (-not $pfxPassword) { throw "Set QUICKREMIND_SIGN_PFX_PASSWORD when using QUICKREMIND_SIGN_PFX." }
+        Write-Host "Signing QuickRemind.exe with certificate file $pfx..."
+        & $signtool @common /f $pfx /p $pfxPassword $ExePath
+    } else {
+        throw "Set QUICKREMIND_SIGN_THUMBPRINT (certificate store) or QUICKREMIND_SIGN_PFX + QUICKREMIND_SIGN_PFX_PASSWORD before using -Sign."
+    }
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed to sign QuickRemind.exe." }
+    & $signtool verify /pa $ExePath
+    if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for QuickRemind.exe." }
+    Write-Host "QuickRemind.exe signed and verified."
+}
 
 # Build the portable QuickRemind release:
 #   1. run the unittest suite (unless -SkipTests)
 #   2. regenerate assets\quickremind.ico and build\version_info.txt
 #   3. build dist\QuickRemind\QuickRemind.exe with PyInstaller (one-folder, windowed)
 #   4. copy LICENSE, THIRD_PARTY_NOTICES.txt, START_HERE.txt, licenses\ next to it
-#   5. zip it as dist\QuickRemind-<version>-portable.zip and write dist\SHA256SUMS.txt
+#   5. optionally Authenticode-sign QuickRemind.exe with -Sign (see README "Code signing")
+#   6. zip it as dist\QuickRemind-<version>-portable.zip and write dist\SHA256SUMS.txt
 #
 # The build toolchain lives in .venv-build (created on first run from
 # requirements.lock + requirements-build.txt) and is never shipped.
@@ -57,6 +99,10 @@ Copy-Item (Join-Path $Root "LICENSE") $AppDir -Force
 Copy-Item (Join-Path $Root "THIRD_PARTY_NOTICES.txt") $AppDir -Force
 Copy-Item (Join-Path $Root "START_HERE.txt") $AppDir -Force
 Copy-Item (Join-Path $Root "licenses") (Join-Path $AppDir "licenses") -Recurse -Force
+
+if ($Sign) {
+    Invoke-CodeSign (Join-Path $AppDir "QuickRemind.exe")
+}
 
 if (-not $SkipZip) {
     Write-Host "Packaging portable ZIP..."

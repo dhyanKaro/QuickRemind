@@ -1,10 +1,24 @@
 # QuickRemind
 
+[![Tests](https://github.com/dhyanKaro/QuickRemind/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/dhyanKaro/QuickRemind/actions/workflows/tests.yml)
+
 A minimal, local-first personal reminder utility for Windows 11 with a clean native Qt interface.
 
 Press **Ctrl + Alt + Space** from anywhere, type a line in plain English, verify the highlighted date and preview, and press **Enter**.
 
 Everything lives as a single entry in one unified list: tasks, reminders, quotes, notes, and recurring prompts. No projects, tags, priorities, accounts, or cloud services. QuickRemind stores exactly the literal text you type; it never fetches quotes or calls external APIs.
+
+---
+
+## Screenshots
+
+Quick Capture highlights recognized date and time phrases as you type and previews the exact due date before saving:
+
+![Quick Capture with live date highlighting](docs/screenshots/quick-capture.png)
+
+The single reminder list groups overdue, today, tomorrow, upcoming, recurring, and undated entries in one place:
+
+![Reminder list with overdue, upcoming, recurring, and undated entries](docs/screenshots/reminder-list.png)
 
 ---
 
@@ -172,7 +186,7 @@ Run the automated test suite (123 tests, offscreen Qt):
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-or double-click `run-tests.bat`.
+or double-click `run-tests.bat`. Every push and pull request also runs the same test suite on Windows through GitHub Actions (`.github/workflows/tests.yml`).
 
 `requirements.lock` pins exact runtime versions; `requirements.txt` lists the top-level runtime packages (`dateparser`, `PySide6-Essentials`).
 
@@ -193,9 +207,27 @@ The script:
 3. Regenerates `assets\quickremind.ico` from the app's clock-icon drawing (`tools\make_icon.py`) and `build\version_info.txt` from `VERSION` (`tools\make_version_info.py`).
 4. Builds `dist\QuickRemind\QuickRemind.exe` using `packaging\QuickRemind.spec` (windowed, one-folder, with file icon and Windows version resource).
 5. Copies `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `START_HERE.txt`, and `licenses\` next to the exe.
-6. Zips the folder as `dist\QuickRemind-<version>-portable.zip` and writes `dist\SHA256SUMS.txt`.
+6. If `-Sign` is passed, Authenticode-signs and timestamps `QuickRemind.exe` before packaging (see [Code signing](#code-signing-optional)).
+7. Zips the folder as `dist\QuickRemind-<version>-portable.zip` and writes `dist\SHA256SUMS.txt`.
 
-Build outputs (`build\`, `dist\`, `.venv-build\`, `*.zip`) are git-ignored. Releases are tagged `v<version>` in git; attach the portable ZIP and `SHA256SUMS.txt` to the release page.
+Build outputs (`build\`, `dist\`, `.venv-build\`, `*.zip`) are git-ignored. Releases are tagged `v<version>` in git; attach the portable ZIP and `SHA256SUMS.txt` to the release page (`gh release create v<version> dist\QuickRemind-<version>-portable.zip dist\SHA256SUMS.txt --title ... --notes-file ...`).
+
+### Code signing (optional)
+
+The current release is unsigned, so Windows SmartScreen may warn on first launch. Future builds can be signed once you have a code-signing certificate and the Windows SDK (`signtool.exe` on `PATH` or under `Windows Kits\10\bin`):
+
+```powershell
+# Certificate in the Windows certificate store (recommended):
+$env:QUICKREMIND_SIGN_THUMBPRINT = "<certificate SHA-1 thumbprint>"
+.\build.ps1 -Sign
+
+# Or sign with a PFX file:
+$env:QUICKREMIND_SIGN_PFX = "C:\path\to\certificate.pfx"
+$env:QUICKREMIND_SIGN_PFX_PASSWORD = "<password>"
+.\build.ps1 -Sign
+```
+
+The script signs `QuickRemind.exe` with SHA-256 and a timestamp server (default `http://timestamp.digicert.com`, override with `QUICKREMIND_SIGN_TIMESTAMP_URL`), verifies the signature with `signtool verify /pa`, and then creates the ZIP. EV certificates establish SmartScreen reputation immediately; OV certificates build reputation over time. Without `-Sign` the build script behaves exactly as before.
 
 ---
 
@@ -206,7 +238,7 @@ Build outputs (`build\`, `dist\`, `.venv-build\`, `*.zip`) are git-ignored. Rele
 - **Global shortcut conflicts:** If another running application has already claimed your configured hotkey (default `Ctrl + Alt + Space`), Windows won't allow a second registration; QuickRemind will warn you and remain accessible from the system tray icon or `QuickRemind.exe --capture`.
 - **Elevated windows and the global hotkey:** When a window running as administrator/elevated has focus, Windows UIPI (User Interface Privilege Isolation) can prevent non-elevated QuickRemind from receiving the global `Ctrl + Alt + Space` hotkey. As a workaround, use the tray icon or `QuickRemind.exe --capture`, or run QuickRemind elevated if needed (not recommended by default).
 - **Wall-clock local time (time zones & DST):** Due times are stored as naive local wall-clock datetimes (for example `2026-12-28T09:00:00`, with no UTC offset). A 9:00 AM reminder fires at 9:00 AM in whatever time zone Windows is currently using, and calendar-day phrases and recurring reminders keep their local clock time across daylight-saving changes. Traveling to another time zone reinterprets existing reminders in the new local clock rather than preserving the original zone's instant. Sub-day relative phrases such as "in 2 hours" and the elapsed Snooze presets (10 Minutes, 1 Hour) add real elapsed time before storing the local wall-clock result, so they stay accurate across spring-forward jumps; This Evening is calendar wall-clock time. Explicit times in the repeated fall-back hour are stored as local wall-clock time and can fire on the first occurrence (up to an hour early); times in a spring-forward gap fire at the next valid clock time.
-- **Unsigned portable build:** Distribution is a portable ZIP with `QuickRemind.exe` (no installer, no auto-updater, not code-signed). Windows SmartScreen may warn on first launch; see [Download & Run](#download--run-portable).
+- **Unsigned portable build:** Distribution is a portable ZIP with `QuickRemind.exe` (no installer, no auto-updater, and the current release is not code-signed). Windows SmartScreen may warn on first launch; see [Download & Run](#download--run-portable). Future builds can be signed with `build.ps1 -Sign` (see [Code signing](#code-signing-optional)).
 
 ## Technical Notes
 
