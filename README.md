@@ -23,7 +23,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - **Next Week**
   - **Snooze** (opens a small menu with **10 Minutes**, **1 Hour**, and **This Evening**; This Evening means today at 6:00 PM, or tomorrow at 9:00 AM if 6:00 PM has already passed)
   - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets; past times are rejected with a “That time has already passed.” hint)
-  - Overdue popup and list cards show how long an entry has been overdue (for example `Overdue · 2h 15m · Today · 2:00 PM`), while non-overdue entries keep their `Due …` wording.
+  - Due popup and list cards show plain due wording (for example `Due · Today · 2:00 PM`), including for overdue entries, while overdue rows keep their red styling and the main list keeps its `Overdue` section header.
   - The popup opens on the cursor's monitor and is clamped so the whole window and all five action buttons stay inside that monitor's available area.
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.

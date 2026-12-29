@@ -38,7 +38,6 @@ from core import (  # noqa: E402
     classify_due_bucket,
     export_reminders_to_file,
     format_due_datetime,
-    format_overdue_duration,
     import_reminders_from_file,
     load_config,
     log_error,
@@ -960,6 +959,13 @@ def format_due_detail(due: Optional[datetime], now: Optional[datetime] = None) -
         if date_part in ("Today", "Tomorrow", "Yesterday"):
             return f"{date_part} · {time_part}"
     return f"{due.strftime('%a, %b')} {due.day}, {due.year} · {due.strftime('%I:%M %p').lstrip('0')}"
+
+
+def format_due_meta(due: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """Plain due meta text shared by the due popup and main list cards."""
+    if due is None:
+        return "No due date"
+    return f"Due · {format_due_detail(due, now=now)}"
 
 
 # ---------------------------------------------------------------------------
@@ -2775,17 +2781,7 @@ class QuickRemindApp(QObject):
         title.setWordWrap(True)
         lay.addWidget(title)
 
-        meta_parts: list[str] = []
-        if due is not None:
-            if is_overdue:
-                meta_parts.append(
-                    f"Overdue · {format_overdue_duration(due, now=now)} · "
-                    f"{format_due_detail(due, now=now)}"
-                )
-            else:
-                meta_parts.append(f"Due · {format_due_detail(due, now=now)}")
-        else:
-            meta_parts.append("No due date")
+        meta_parts: list[str] = [format_due_meta(due, now=now)]
         if rule is not None:
             meta_parts.append(f"↻ {rule.describe()}")
         meta = QLabel("   ·   ".join(meta_parts))
@@ -3275,16 +3271,7 @@ class QuickRemindApp(QObject):
                 comp_dt = datetime.fromisoformat(row["completed_at"])
                 meta_parts.append(f"Completed {format_due_detail(comp_dt, now=now)}")
         else:
-            if due is not None:
-                if is_overdue:
-                    meta_parts.append(
-                        f"Overdue · {format_overdue_duration(due, now=now)} · "
-                        f"{format_due_detail(due, now=now)}"
-                    )
-                else:
-                    meta_parts.append(f"Due {format_due_detail(due, now=now)}")
-            else:
-                meta_parts.append("No due date")
+            meta_parts.append(format_due_meta(due, now=now))
             if rule is not None:
                 meta_parts.append(f"↻ {rule.describe()}")
                 meta_state = "cardMetaRecur"

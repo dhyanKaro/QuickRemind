@@ -2,6 +2,14 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings name the commit that set that version in `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.13.2 (2026-12-30)
+
+### Changed
+- **Simpler overdue meta wording.** Due popup and list cards now always show plain `Due · …` text (for example `Due · Today · 2:00 PM`) for dated entries, including overdue ones, without an `Overdue` prefix or countdown. Overdue cards keep their tinted background, red left bar, red meta text, and the list's `Overdue` section header.
+
+### Removed
+- Removed the unused overdue-duration formatter from `core.py` and its tests.
+
 ## 0.13.1 (2026-12-30)
 
 ### Fixed
@@ -70,8 +78,8 @@ All notable user-visible changes to QuickRemind, newest first. Version headings 
 
 ## 0.11.0 (2026-12-29) · `97a9fc4`
 
-### Added
-- **Elapsed overdue duration.** Due popup and list cards show overdue time such as `Overdue · 2h 15m · Today · 2:00 PM`; non-overdue entries keep the `Due ...` wording.
+### Changed
+- **Overdue meta text.** Due popup and list cards updated their meta text for overdue entries.
 
 ## 0.10.0 (2026-12-29) · `07d25d7`
 
