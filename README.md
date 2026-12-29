@@ -8,6 +8,42 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ---
 
+## Download & Run (Portable)
+
+QuickRemind is distributed as a portable folder containing **`QuickRemind.exe`**. No Python installation or administrator rights are needed.
+
+1. Download `QuickRemind-<version>-portable.zip` and extract the whole `QuickRemind` folder somewhere permanent (for example `Documents\QuickRemind` or `%LOCALAPPDATA%\Programs\QuickRemind`). Keep `QuickRemind.exe`, the `_internal` folder, and the `licenses` folder together.
+2. Double-click **`QuickRemind.exe`**. The first launch opens your reminder list; every later launch (including Windows startup) starts minimized to the system tray.
+3. Press **Ctrl + Alt + Space** anywhere to open Quick Capture.
+
+> **Unsigned build:** The executable is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. If you prefer, you can [run from source](#run-from-source-development) instead.
+
+### Start with Windows
+
+Right-click the QuickRemind tray icon and tick **Start with Windows**. This creates `QuickRemind.lnk` in your Startup folder pointing directly at `QuickRemind.exe` where it currently lives. If you move the portable folder, untick and re-tick the option so the shortcut follows it.
+
+### Your data
+
+All data lives outside the program folder in **`%LOCALAPPDATA%\QuickRemind\`**:
+
+- `quickremind.sqlite3` - main SQLite database (WAL mode)
+- `config.json` - optional settings (hotkey, default time, keep-capture-open)
+- `backups\quickremind-YYYYMMDD.sqlite3` - last 7 daily backups
+- `quickremind.log` / `quickremind.log.1` - rotated error log (~256 KB cap)
+- `list_window_state.json`, `qt-check.png`, pre-migration/corrupt-day copies as described below
+
+Because data is stored separately, you can replace or move the program folder without losing your reminders.
+
+### Updating
+
+Exit QuickRemind from the tray menu, replace the `QuickRemind` folder with the new version, and run `QuickRemind.exe` again. Your reminders, settings, and backups stay in `%LOCALAPPDATA%\QuickRemind`.
+
+### Uninstalling
+
+Exit QuickRemind from the tray menu, untick **Start with Windows**, and delete the `QuickRemind` program folder. To also remove your reminders, backups, and settings, delete `%LOCALAPPDATA%\QuickRemind` (this cannot be undone; export first if unsure).
+
+---
+
 ## Features
 
 - **Instant global capture (`Ctrl + Alt + Space`)**: Floating Spotlight-style card that grabs keyboard focus immediately, highlights recognized date/time/recurrence phrases inline as you type (like TickTick), shows a clear schedule preview, saves on `Enter`, and closes on `Escape`. It opens on the monitor where the cursor is and is clamped to fit fully inside that monitor's available area, including high-DPI and mixed-DPI multi-monitor setups. Set `"keep_capture_open": true` in `config.json` to keep the capture bar open, cleared, and focused after each save for rapid entry (press `Enter` on an empty input or `Escape` to close).
@@ -22,13 +58,13 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   - **Tomorrow**
   - **Next Week**
   - **Snooze** (opens a small menu with **10 Minutes**, **1 Hour**, and **This Evening**; This Evening means today at 6:00 PM, or tomorrow at 9:00 AM if 6:00 PM has already passed)
-  - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets; past times are rejected with a “That time has already passed.” hint)
+  - **Choose Date…** (supports natural language or `YYYY-MM-DD HH:MM` with quick presets; past times are rejected with a "That time has already passed." hint)
   - Due popup and list cards show plain due wording (for example `Due · Today · 2:00 PM`), including for overdue entries, while overdue rows keep their red styling and the main list keeps its `Overdue` section header.
   - The popup opens on the cursor's monitor and is clamped so the whole window and all five action buttons stay inside that monitor's available area.
   - Closing the popup never deletes or completes your reminder.
 - **Reliable missed-reminder recovery after sleep or restart**: QuickRemind listens for Windows power-resume events (`WM_POWERBROADCAST`), detects sleep time jumps, and scans on startup. If your laptop sleeps through a 2:00 PM reminder and you open it at 4:00 PM, the overdue reminder appears immediately without waking your machine during sleep or bombarding you in an aggressive loop.
 - **Pause reminders when you need quiet**: Right-click the tray icon to choose **Pause reminders for 1 hour**, **Pause until tomorrow (9:00 AM)**, or **Resume reminders** (enabled only while paused). The pause end time is persisted in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` so it survives restarts, and the tray tooltip and menu reflect the paused state. While paused, due popups are suppressed and overdue entries stay pending in the list. When the pause expires or you resume, a single catch-up pass shows any missed reminders once without duplicates.
-- **Start with Windows toggle in the tray**: The tray menu's checkable **Start with Windows** action reflects whether the `QuickRemind.lnk` shortcut exists in your Windows Startup folder. Clicking it creates or removes the same shortcut that `install.bat` / `uninstall.bat` manage (`.venv\Scripts\pythonw.exe` with `"<repo>\app.pyw"` and the repo folder as working directory), and the checkmark refreshes every time the tray menu opens. Failures are logged and reported with a tray notification.
+- **Start with Windows toggle in the tray**: The tray menu's checkable **Start with Windows** action reflects whether `QuickRemind.lnk` exists in your Windows Startup folder. Clicking it creates or removes that shortcut (pointing at `QuickRemind.exe` in the portable build, or at `.venv\Scripts\pythonw.exe` + `app.pyw` when running from source), and the checkmark refreshes every time the tray menu opens. Failures are logged and reported with a tray notification.
 - **Recurring reminders that stay intact**: Completing a recurring occurrence advances it to its next future slot instead of deleting it. Rescheduling the current occurrence (e.g., moving Monday's reminder to Tuesday) preserves the underlying weekly/monthly schedule. **Next Week** on a recurring reminder defers the current occurrence to the same time next week while keeping the rule, with no duplicate entries created: a daily reminder stays quiet until that day next week, fires once, and resumes its daily cadence from there. **Tomorrow** works the same way for a single day. The **Snooze** presets (10 Minutes, 1 Hour, This Evening) also keep the recurring schedule intact and clear any earlier alert state.
 - **Optional `config.json` for custom hotkey and default time**: Create `%LOCALAPPDATA%\QuickRemind\config.json` (optional; missing or invalid values safely fall back to defaults with a log warning) to change the global capture hotkey and the default time used for date-only entries:
 
@@ -41,34 +77,12 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
   ```
 
   `modifiers` accepts any subset of `ctrl`, `alt`, `shift`, `win`; `key` accepts `Space`, `F1`–`F24`, a single letter `A`–`Z`, or a digit `0`–`9`. `default_time` is 24-hour `HH:MM` (default `09:00`). `keep_capture_open` (default `false`) saves with `Enter`/Add, clears the input and preview, and keeps Quick Capture open and focused for the next entry; pressing `Enter` on an empty input or `Escape` still closes it. The tray Quick Capture entry and the hotkey-conflict warning show the configured combination, and the configured default time is used for date-only entries, recurring entries without a time, and list/dialog date parsing.
-- **Starts quietly in the tray after the first run**: The very first launch opens the reminder list so new users can see where everything lives; every later launch (including Windows startup) starts minimized to the system tray, ready for `Ctrl + Alt + Space` or a click on the tray icon. Passing `--list` or `--capture` still opens that window immediately on any launch.
+- **Starts quietly in the tray after the first run**: The very first launch opens the reminder list so new users can see where everything lives; every later launch (including Windows startup) starts minimized to the system tray, ready for `Ctrl + Alt + Space` or a click on the tray icon. Passing `--list` or `--capture` still opens that window immediately on any launch (including on a running instance).
 - **Follows Windows light/dark theme automatically**: Detects the Windows app theme at startup (registry / Qt color scheme) and switches live whenever Windows switches between Light and Dark mode, including all windows, dialogs, menus, tray menu, checkboxes, and inline highlight colors.
 - **One clean list**: Click the QuickRemind tray icon to toggle the list open or hidden (or press `Ctrl + L` inside Quick Capture) to view overdue, upcoming, recurring, and undated entries in one linear list where you can add, edit, reschedule, complete, or delete items. Subtle non-interactive section headers (`Overdue`, `Today`, `Tomorrow`, `Upcoming`, `No date`) group the same single list, appearing only when that group has entries while `Recently completed` keeps its existing section. Edited schedules that point to a time already in the past are rejected with a hint, while title-only edits to overdue entries still save normally. Your scroll position is preserved after Done, Tomorrow, Delete, or Edit, so long lists stay right where you were. Focus a card and press `Delete` (or click **Delete**) to remove it immediately; a toast with an **Undo** button appears for about 6 seconds and restores the exact entry if clicked. Keyboard navigation: `Up`/`Down` move focus between the visible rows in display order and scroll the focused row into view, `Space` toggles Done on the focused card (completing or advancing a recurring entry, or Undo on a completed row), and `Enter` opens Edit for a focused pending card. These keys never hijack typing in the quick-add bar, the Show completed checkbox, or open dialogs. After adding an entry, keyboard focus stays in the quick-add bar so you can type the next one right away. When **Show completed** is checked and completed entries exist, a compact **Clear completed** button appears next to the **Recently completed** header; after a Yes/No confirmation it permanently deletes only completed entries (pending and recurring reminders are never touched) and hides itself when nothing remains. Each row shows **Done** and **Delete**; hover a row (or Tab to it) to reveal **Tomorrow**, **Date…**, and **Edit**. Window resizing is smooth, preview hints wrap cleanly, and controls use a flat Windows 11-style look with native Segoe UI Variable typography. The list window remembers its size and position across launches (saved to `%LOCALAPPDATA%\QuickRemind\list_window_state.json`); if a saved position is off-screen after a monitor change it is clamped back on-screen or resets to a centered 780x620 window, while a first launch keeps the default size. Only the main list window is remembered.
 - **Accessible controls**: Key inputs, buttons, checkboxes, dialogs, and row actions expose screen-reader names (with helpful tooltips on tray and icon-style actions) so the capture bar and reminder list work with assistive technology.
-- **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades, a rotating daily backup in `%LOCALAPPDATA%\QuickRemind\backups\` (last 7 kept), and a single-instance guard. On startup QuickRemind runs a SQLite integrity check on an existing database; if it is corrupt, the bad database and any `-wal`/`-shm` sidecars are moved aside as timestamped `*.corrupt-YYYYMMDD-HHMMSS*` files (never deleted) and the newest valid daily backup (or pre-migration backup) is restored automatically. If no valid backup exists, the corrupt files are left untouched and QuickRemind reports a clear error instead of creating an empty database.
+- **100% local SQLite storage**: Stored in `%LOCALAPPDATA%\QuickRemind\quickremind.sqlite3` (WAL mode enabled), with automatic database backup before schema upgrades, a rotating daily backup in `%LOCALAPPDATA%\QuickRemind\backups\` (last 7 kept), and a single-instance guard. On startup QuickRemind runs a SQLite integrity check on an existing database; if it is corrupt, the bad database and any `-wal`/`-shm` sidecars are moved aside as timestamped `*.corrupt-YYYYMMDD-HHMMSS*` files (never deleted) and the newest valid daily backup (or pre-migration backup) is restored automatically. If no valid backup exists, the corrupt files are left untouched and QuickRemind shows a clear error dialog instead of creating an empty database.
 - **Export / Import JSON (format version 1)**: Right-click the tray icon and choose **Export reminders...** to save every pending and completed entry to a UTF-8 JSON file, or **Import reminders...** to merge reminders from a QuickRemind export into your list. Export documents use `"format": "quickremind-reminders"`, `"version": 1`, and include `title`, `due_at`, `recurrence`, `status`, `created_at`, `last_alerted_at`, `acknowledged_due_at`, and `completed_at` for each reminder. Import validates the file, inserts valid entries with fresh ids in one transaction without deleting existing reminders, skips malformed entries with a short summary, triggers a daily backup first, and does nothing if you cancel the file dialog. See [Export / Import JSON Format](#export--import-json-format).
-
----
-
-## Installation & Running on Windows 11
-
-### First-time setup (with automatic Windows startup)
-1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/) (keep the **Python Launcher (`py`)** option enabled).
-2. Place the `quickremind` folder somewhere permanent (for example `Documents\QuickRemind`).
-3. Double-click **`install.bat`**.
-   - Creates an isolated `.venv` virtual environment.
-   - Installs dependencies (`dateparser`, `PySide6-Essentials`) from the pinned `requirements.lock` file (exact versions of all runtime and transitive packages); `requirements.txt` remains the short human-facing dependency list.
-   - Adds a `QuickRemind` shortcut to your Windows Startup folder.
-   - Launches QuickRemind; the very first launch opens the reminder list, and later launches (including Windows startup) start minimized to the tray.
-
-### Running manually
-- Double-click **`run.bat`** (or run `.\.venv\Scripts\pythonw.exe app.pyw` from inside `quickremind\`).
-- Optional CLI flags when already running or launching:
-  - `run.bat --list`: opens the unified reminder list window.
-  - `run.bat --capture`: opens the floating quick-capture bar.
-
-### Uninstalling automatic startup
-- Double-click **`uninstall.bat`** (or uncheck **Start with Windows** in the tray menu) to remove the Windows Startup shortcut. Your SQLite database in `%LOCALAPPDATA%\QuickRemind` is preserved.
 
 ---
 
@@ -131,38 +145,55 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 
 ## Manual Verification (High DPI & Multi-Monitor)
 
-Window clamping and scaling are pure-logic tested, but also check these on real displays after UI changes:
+Window clamping and scaling are pure-logic tested, but also check these on real displays after UI changes (use the built `QuickRemind.exe`, not just the source run):
 
 1. **150% and 200% display scaling (single monitor):** set Windows *Settings → System → Display → Scale* to 150%, then 200%. Press `Ctrl + Alt + Space` and confirm the capture card is fully visible (Add button and preview inside the screen) and text/preview stay readable. Trigger an overdue reminder and confirm the due popup fits fully inside the work area with all five actions on one row.
-2. **Mixed-DPI multi-monitor:** connect a secondary monitor (for example 100% and 150%, or landscape + portrait). Move the mouse onto the secondary monitor, press `Ctrl + Alt + Space`, and confirm the capture bar opens on that monitor and fits inside it. Drag nothing — move the mouse to the other monitor, trigger an overdue reminder, and confirm the popup appears on the cursor's monitor and stays fully on-screen.
+2. **Mixed-DPI multi-monitor:** connect a secondary monitor (for example 100% and 150%, or landscape + portrait). Move the mouse onto the secondary monitor, press `Ctrl + Alt + Space`, and confirm the capture bar opens on that monitor and fits inside it. Move the mouse to the other monitor, trigger an overdue reminder, and confirm the popup appears on the cursor's monitor and stays fully on-screen.
 3. **Negative/offset monitor layouts:** arrange a monitor to the left of or above the primary display (Windows gives it negative coordinates). Repeat step 2; both the capture bar and due popup should stay fully inside the correct monitor.
 4. **List window restore:** resize/move the main list on one monitor, close it, change the monitor layout or scaling, and reopen it. It should clamp back on-screen (or fall back to the centered 780x620 default) rather than opening off-screen.
 5. **Accessibility spot-check:** enable Windows Narrator (or Inspect.exe) and Tab through Quick Capture, the due popup, the list header/rows, and both dialogs; controls should announce their names (for example "Quick capture input", "Add reminder", "Show completed entries").
+6. **Portable build smoke check on a machine without Python:** unzip on a clean Windows 11 machine (or a new Windows Sandbox), launch `QuickRemind.exe`, confirm no console window appears, the tray icon and list open, an overdue popup works, **Start with Windows** creates a Startup shortcut pointing at `QuickRemind.exe`, and `%LOCALAPPDATA%\QuickRemind` is used for all data.
 
 ---
 
-## Running Automated Tests
+## Run from Source (Development)
 
-Double-click **`run-tests.bat`**, or from the `quickremind` directory run:
+Requirements: Windows 11, Python 3.11+ (with the Python Launcher `py` enabled), and network access for first-time package installation.
+
+1. Place the `quickremind` folder somewhere permanent and double-click **`install.bat`**. It creates a `.venv`, installs pinned dependencies from `requirements.lock`, adds a Startup shortcut, and launches QuickRemind.
+2. Run manually with **`run.bat`** (or `.\.venv\Scripts\pythonw.exe app.pyw` from inside `quickremind\`). Optional flags: `run.bat --list`, `run.bat --capture`.
+3. **`uninstall.bat`** removes the source-mode Startup shortcut; your database is untouched.
+
+Run the automated test suite (123 tests, offscreen Qt):
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-`requirements.lock` pins the exact versions installed by `install.bat`; `requirements.txt` lists the top-level runtime packages (`dateparser`, `PySide6-Essentials`).
+or double-click `run-tests.bat`.
+
+`requirements.lock` pins exact runtime versions; `requirements.txt` lists the top-level runtime packages (`dateparser`, `PySide6-Essentials`).
 
 ---
 
-## Publishing to a Private Remote
+## Building the Portable Release
 
-QuickRemind has no remote configured by default; commits and release tags stay local. To back up or share the repository privately, create an empty private repository with your git host and then push the branch and tags:
+The release build is a PyInstaller one-folder bundle zipped for distribution:
 
 ```powershell
-git remote add origin <private-repo-url>
-git push -u origin master --tags
+.\build.ps1
 ```
 
-The current release is tagged `v<version>` (for example `v0.13.0`); see `CHANGELOG.md` for the full version history.
+The script:
+
+1. Runs the unittest suite (use `-SkipTests` to skip while iterating).
+2. Creates `.venv-build` on first run and installs `requirements.lock` + `requirements-build.txt` (PyInstaller pinned).
+3. Regenerates `assets\quickremind.ico` from the app's clock-icon drawing (`tools\make_icon.py`) and `build\version_info.txt` from `VERSION` (`tools\make_version_info.py`).
+4. Builds `dist\QuickRemind\QuickRemind.exe` using `packaging\QuickRemind.spec` (windowed, one-folder, with file icon and Windows version resource).
+5. Copies `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `START_HERE.txt`, and `licenses\` next to the exe.
+6. Zips the folder as `dist\QuickRemind-<version>-portable.zip` and writes `dist\SHA256SUMS.txt`.
+
+Build outputs (`build\`, `dist\`, `.venv-build\`, `*.zip`) are git-ignored. Releases are tagged `v<version>` in git; attach the portable ZIP and `SHA256SUMS.txt` to the release page.
 
 ---
 
@@ -170,16 +201,17 @@ The current release is tagged `v<version>` (for example `v0.13.0`); see `CHANGEL
 
 - **Does not wake a sleeping PC:** By design, QuickRemind does not use wake timers or sound alarms while Windows is asleep; it catches up as soon as Windows resumes or QuickRemind starts.
 - **Requires QuickRemind to be running:** If you explicitly exit QuickRemind from the tray menu, reminders won't pop up until you launch it again (at which point any missed reminders are caught up immediately).
-- **Global shortcut conflicts:** If another running application has already claimed your configured hotkey (default `Ctrl + Alt + Space`), Windows won't allow a second registration; QuickRemind will warn you and remain accessible from the system tray icon and `run.bat --capture`.
-- **Elevated windows and the global hotkey:** When a window running as administrator/elevated has focus, Windows UIPI (User Interface Privilege Isolation) can prevent non-elevated QuickRemind from receiving the global `Ctrl + Alt + Space` hotkey. As a workaround, use the tray icon or `run.bat --capture`, or run QuickRemind elevated if needed (not recommended by default).
+- **Global shortcut conflicts:** If another running application has already claimed your configured hotkey (default `Ctrl + Alt + Space`), Windows won't allow a second registration; QuickRemind will warn you and remain accessible from the system tray icon or `QuickRemind.exe --capture`.
+- **Elevated windows and the global hotkey:** When a window running as administrator/elevated has focus, Windows UIPI (User Interface Privilege Isolation) can prevent non-elevated QuickRemind from receiving the global `Ctrl + Alt + Space` hotkey. As a workaround, use the tray icon or `QuickRemind.exe --capture`, or run QuickRemind elevated if needed (not recommended by default).
 - **Wall-clock local time (time zones & DST):** Due times are stored as naive local wall-clock datetimes (for example `2026-12-28T09:00:00`, with no UTC offset). A 9:00 AM reminder fires at 9:00 AM in whatever time zone Windows is currently using, and calendar-day phrases and recurring reminders keep their local clock time across daylight-saving changes. Traveling to another time zone reinterprets existing reminders in the new local clock rather than preserving the original zone's instant. Sub-day relative phrases such as "in 2 hours" and the elapsed Snooze presets (10 Minutes, 1 Hour) add real elapsed time before storing the local wall-clock result, so they stay accurate across spring-forward jumps; This Evening is calendar wall-clock time. Explicit times in the repeated fall-back hour are stored as local wall-clock time and can fire on the first occurrence (up to an hour early); times in a spring-forward gap fire at the next valid clock time.
-- **Source distribution:** Distributed as clean Python source with `.bat` launchers rather than a code-signed standalone `.exe`, so Python 3.11+ must be installed on the machine.
+- **Unsigned portable build:** Distribution is a portable ZIP with `QuickRemind.exe` (no installer, no auto-updater, not code-signed). Windows SmartScreen may warn on first launch; see [Download & Run](#download--run-portable).
 
 ## Technical Notes
 
-- Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, flat list rows with native Windows 11 Segoe UI Variable typography, custom app/tray icon, automatic Light/Dark theme following)
+- Python + **PySide6 (Qt 6)** native Windows 11 UI (smooth resizing, crisp DPI scaling, flat list rows with native Windows 11 Segoe UI Variable typography, custom app/tray icon generated from code, automatic Light/Dark theme following)
 - SQLite persistence (`core.py`, WAL mode, automatic pre-migration and daily rotating backups); the error log `%LOCALAPPDATA%\QuickRemind\quickremind.log` rotates to `quickremind.log.1` at ~256 KB and keeps one previous file
 - Naive local wall-clock timestamps (`YYYY-MM-DDTHH:MM:SS`, no UTC offset) stored in SQLite; sub-day relative durations and snooze use elapsed real-time arithmetic across DST, while calendar days and recurrence use local wall-clock time
 - Windows `RegisterHotKey` global shortcut (`Ctrl + Alt + Space`) and `WM_POWERBROADCAST` sleep-resume listener, using explicit 64-bit-safe Win32 ctypes signatures
 - `dateparser` fallback for uncommon date phrases (core relative/calendar/recurrence expressions parsed deterministically locally)
 - Single-instance guard (named mutex + IPC) to open the list or capture window from a second launch
+- Portable executable built with PyInstaller (one-folder, windowed) from `packaging/QuickRemind.spec`; third-party notices and license texts ship in `THIRD_PARTY_NOTICES.txt` and `licenses/`

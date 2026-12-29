@@ -2,6 +2,21 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings name the commit that set that version in `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.14.0 (2026-12-30)
+
+### Added
+- **Portable Windows build.** `build.ps1` produces a self-contained, unsigned portable `QuickRemind` folder and `QuickRemind-<version>-portable.zip` with PyInstaller (one-folder, windowed): `QuickRemind.exe` carries the app's clock icon and a Windows version resource generated from `VERSION`, needs no Python installation, and keeps all data in `%LOCALAPPDATA%\QuickRemind`. The folder ships `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `START_HERE.txt`, and `licenses/`.
+- **Build helpers:** `tools/make_icon.py` (multi-resolution `.ico` from the in-app icon drawing), `tools/make_version_info.py`, `packaging/QuickRemind.spec`, `requirements-build.txt`, `THIRD_PARTY_NOTICES.txt`, and `licenses/` with the third-party license texts.
+
+### Changed
+- **Start with Windows works in the portable build.** In a frozen build the Startup shortcut points directly at `QuickRemind.exe` with no arguments (and the PowerShell helper runs without flashing a console window); source checkouts keep the existing `.venv\Scripts\pythonw.exe` + `app.pyw` target.
+- **Startup failures show a native error dialog,** including unrecoverable database corruption, with the log path instead of exiting silently in windowed mode.
+- **Docs rewritten around the portable download** (`README.md`, `START_HERE.txt`), with source setup retained for development.
+- Batch files normalized to CRLF; build outputs and local build environment ignored in git.
+
+### Fixed
+- **Tests no longer write into the real data folder.** Generated checkbox images go to a temporary directory during tests instead of `%LOCALAPPDATA%\QuickRemind\qt-check.png`.
+
 ## 0.13.3 (2026-12-30)
 
 ### Fixed

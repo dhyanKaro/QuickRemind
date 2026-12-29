@@ -1,10 +1,20 @@
-QUICKREMIND: WINDOWS 11
+QUICKREMIND: WINDOWS 11 PORTABLE QUICK START
 
-1) Install Python 3.11+ from https://www.python.org/downloads/windows/ (enable Python Launcher).
-2) Keep this folder somewhere permanent, such as Documents\QuickRemind.
-3) Double-click install.bat. The very first launch opens your reminder list; every later launch
-   (including Windows startup) starts minimized to the system tray.
+1) Unzip the whole QuickRemind folder to a permanent place, for example
+   Documents\QuickRemind or %LOCALAPPDATA%\Programs\QuickRemind.
+   Keep QuickRemind.exe, the _internal folder, and the licenses folder together.
+2) Double-click QuickRemind.exe.
+   This build is not code-signed, so Windows SmartScreen may show
+   "Windows protected your PC". Click "More info", then "Run anyway".
+   No Python installation is needed.
+3) The very first launch opens your reminder list. Later launches (including
+   Windows startup) start minimized to the system tray.
 4) Press Ctrl + Alt + Space anywhere to capture a reminder, thought, or recurring message.
+
+To start automatically with Windows, right-click the QuickRemind tray icon and
+tick "Start with Windows". This creates a shortcut in your Startup folder that
+points at QuickRemind.exe where it is now, so keep the folder in one place
+(if you move it, untick and re-tick Start with Windows).
 
 Examples:
   Call John in 10 days
@@ -21,49 +31,49 @@ Examples:
   Review this document every Monday at 10am
   A random thought without a due date
 
-As you type, recognized date, time, and recurrence phrases are highlighted directly in the
-input box, and a preview below shows the exact due date or recurring schedule before saving.
-Date-only entries default to 9:00 AM local time (optional config.json in %LOCALAPPDATA%\QuickRemind
-can change default_time, the global hotkey, and keep_capture_open to stay open for rapid entry;
-invalid/missing values fall back safely).
-Entries without a date are saved to your list
-with no due date. QuickRemind never fetches quotes or uses AI; it stores exactly the text you type.
-Due times are stored as local wall-clock time (not UTC), so a 9:00 AM reminder stays 9:00 AM in
-your current Windows time zone and recurring reminders keep their local clock time across DST changes.
-Short relative delays such as "in 2 hours", "in an hour and a half", and "2 hours from now" (plus the
-Snooze menu's 10 Minutes and 1 Hour options) count real elapsed time across DST.
+As you type, recognized date, time, and recurrence phrases are highlighted
+directly in the input box, and a preview below shows the exact due date or
+recurring schedule before saving. Date-only entries default to 9:00 AM local
+time (optional config.json in %LOCALAPPDATA%\QuickRemind can change
+default_time, the global hotkey, and keep_capture_open to stay open for rapid
+entry; invalid/missing values fall back safely). Entries without a date are
+saved to your list with no due date. QuickRemind never fetches quotes or uses
+AI; it stores exactly the text you type. Due times are stored as local
+wall-clock time (not UTC), so a 9:00 AM reminder stays 9:00 AM in your current
+Windows time zone and recurring reminders keep their local clock time across
+DST changes. Short relative delays such as "in 2 hours", "in an hour and a
+half", and "2 hours from now" (plus the Snooze menu's 10 Minutes and 1 Hour
+options) count real elapsed time across DST.
 
-When a reminder becomes due (or when your laptop wakes from sleep after a scheduled time passed),
-QuickRemind pops up with Done, Tomorrow, Next Week, Snooze, and Choose Date actions.
-Due popup and list cards show plain due wording (for example Due · Today · 2:00 PM); overdue
-entries keep their highlighted styling and appear under the Overdue section in the list.
-Snooze opens a small menu: 10 Minutes, 1 Hour, and This Evening (today 6:00 PM, or tomorrow
-9:00 AM if 6:00 PM has already passed).
-On a recurring reminder, Tomorrow or Next Week moves just that occurrence and keeps the schedule;
-for example, Next Week on a daily reminder pauses it until the same day next week, then the daily
-cadence resumes after you press Done. No duplicate reminders are created.
-Choose Date rejects times that have already passed instead of rescheduling into the past.
-Editing an entry's schedule also rejects past times; changing only the text of an overdue entry still saves.
-Closing a popup never deletes or completes your reminder.
+When a reminder becomes due (or when your laptop wakes from sleep after a
+scheduled time passed), QuickRemind pops up with Done, Tomorrow, Next Week,
+Snooze, and Choose Date actions. Due popup and list cards show plain due
+wording (for example Due - Today - 2:00 PM); overdue entries keep their
+highlighted styling and appear under the Overdue section in the list. Snooze
+opens a small menu: 10 Minutes, 1 Hour, and This Evening (today 6:00 PM, or
+tomorrow 9:00 AM if 6:00 PM has already passed). On a recurring reminder,
+Tomorrow or Next Week moves just that occurrence and keeps the schedule; for
+example, Next Week on a daily reminder pauses it until the same day next week,
+then the daily cadence resumes after you press Done. Choose Date and schedule
+edits reject times already in the past; closing a popup never deletes or
+completes your reminder.
 
-Quick Capture and the due popup open on the monitor where your mouse is and stay clamped inside it,
-including high-DPI and mixed-DPI multi-monitor setups. Key controls have screen-reader names.
+Click the QuickRemind system tray icon to toggle your list open or hidden (or
+press Ctrl + L in Quick Capture). Right-click the tray icon to pause reminders
+for 1 hour or until tomorrow at 9:00 AM, resume, toggle Start with Windows,
+export/import reminders as JSON, or exit. In the list, Up/Down move between
+rows, Space toggles Done (or Undo), Enter edits a pending row, and Delete
+removes an entry with a 6-second Undo toast. The list remembers its size and
+position, and QuickRemind follows your Windows Light/Dark theme.
 
-Click the QuickRemind system tray icon to toggle your list open or hidden (or press Ctrl + L in Quick Capture).
-Right-click the tray icon to pause reminders for 1 hour or until tomorrow at 9:00 AM, then resume when ready;
-pausing survives restarts and resume/expiry catches up missed reminders once without duplicates.
-Pending entries in the one list are grouped under subtle headers (Overdue, Today, Tomorrow, Upcoming, No date);
-empty groups are hidden, and Recently completed stays as its own section. When Show completed is checked and
-completed entries exist, a Clear completed button next to that header asks Yes/No and removes only completed
-entries; pending and recurring reminders are never touched.
-Each list row shows Done and Delete; hover a row or Tab to it to reveal Tomorrow, Date..., and Edit.
-Your list keeps its scroll position after Done, Tomorrow, Delete, or Edit.
-Focus a list card and press Delete (or click Delete) to remove that entry immediately; an Undo toast stays for about 6 seconds to restore it.
-In the list, Up/Down move between visible rows, Space toggles Done (or Undo on completed rows), and Enter edits a pending row; typing in the quick-add bar is never hijacked.
-After adding an entry in the list, focus stays in the quick-add bar for the next one.
-The list window remembers its size and position across launches; if that position is off-screen it resets/clamps safely to the current display.
-QuickRemind automatically follows your Windows Light/Dark theme, including live theme switches.
-A daily copy of your database is saved in %LOCALAPPDATA%\QuickRemind\backups (last 7 kept).
-The error log %LOCALAPPDATA%\QuickRemind\quickremind.log is rotated to quickremind.log.1 at about 256 KB, keeping one old copy.
-To stop automatic startup, run uninstall.bat or uncheck Start with Windows in the tray menu
-(your local database in %LOCALAPPDATA%\QuickRemind is kept). The tray checkmark shows whether the startup shortcut exists.
+Your data lives in %LOCALAPPDATA%\QuickRemind (database, daily backups in
+backups\, optional config.json, quickremind.log). Updating QuickRemind: exit
+from the tray, replace the program folder with the new version, and start
+QuickRemind.exe again; your reminders stay untouched. To remove QuickRemind:
+exit from the tray, untick Start with Windows, delete the program folder, and
+optionally delete %LOCALAPPDATA%\QuickRemind to remove your reminders and
+backups.
+
+See README.md in the source repository for full documentation, JSON
+export/import format, verification notes, and build instructions. Third-party
+licenses are in THIRD_PARTY_NOTICES.txt and licenses\.
