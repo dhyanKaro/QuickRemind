@@ -998,6 +998,123 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_corrupt_database_restored_from_valid_daily_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "recover.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                store.add("Keep pending", due=datetime(2026, 12, 30, 9, 0))
+                done_id = store.add("Keep completed")
+                store.complete(done_id, now=datetime(2026, 12, 28, 10, 0))
+                store.add(
+                    "Recurring task",
+                    due=datetime(2027, 1, 1, 9, 0),
+                    recurrence=core.RecurrenceRule(freq="daily", time_str="09:00"),
+                )
+                backup = store.ensure_daily_backup(now=datetime(2027, 1, 1, 12, 0, 0))
+                self.assertIsNotNone(backup)
+                assert backup is not None
+            finally:
+                store.close()
+
+            corrupt_bytes = b"this is not a sqlite database\n" * 32
+            db_path.write_bytes(corrupt_bytes)
+            wal_path = Path(str(db_path) + "-wal")
+            shm_path = Path(str(db_path) + "-shm")
+            wal_path.write_bytes(b"garbage-wal")
+            shm_path.write_bytes(b"garbage-shm")
+
+            with mock.patch.object(core, "log_error") as log_mock:
+                recovered = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                self.assertEqual(recovered.recovered_from_backup, backup)
+                pending = {row["title"] for row in recovered.all_pending()}
+                self.assertEqual(pending, {"Keep pending", "Recurring task"})
+                completed = [row["title"] for row in recovered.recent_completed()]
+                self.assertEqual(completed, ["Keep completed"])
+                recurring = next(r for r in recovered.all_pending() if r["title"] == "Recurring task")
+                self.assertIsNotNone(core.RecurrenceRule.from_json(recurring["recurrence"]))
+
+                # Corrupt main DB plus sidecars are preserved under timestamped .corrupt-* names.
+                corrupt_files = sorted(Path(temp).glob("recover.corrupt-*"))
+                self.assertEqual(len(corrupt_files), 3)
+                corrupt_main = next(p for p in corrupt_files if p.name.endswith(".sqlite3"))
+                self.assertEqual(corrupt_main.read_bytes(), corrupt_bytes)
+                corrupt_wal = next(p for p in corrupt_files if p.name.endswith("-wal"))
+                corrupt_shm = next(p for p in corrupt_files if p.name.endswith("-shm"))
+                self.assertEqual(corrupt_wal.read_bytes(), b"garbage-wal")
+                self.assertGreater(corrupt_shm.stat().st_size, 0)
+                self.assertEqual(sorted(recovered.corrupt_files), corrupt_files)
+
+                self.assertTrue(log_mock.called)
+                message = str(log_mock.call_args.args[0])
+                self.assertIn("recovered", message.lower())
+                self.assertIn(str(backup), message)
+            finally:
+                recovered.close()
+
+    def test_corrupt_database_falls_back_to_pre_migration_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "fallback.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                store.add("From pre-migration backup", due=datetime(2027, 2, 1, 9, 0))
+            finally:
+                store.close()
+            valid_pre = db_path.with_name("fallback.backup-20261227-120000.sqlite3")
+            valid_pre.write_bytes(db_path.read_bytes())
+            # A newer daily backup exists but is itself corrupt, so it must be skipped.
+            backup_dir = Path(temp) / "backups"
+            backup_dir.mkdir()
+            invalid_daily = backup_dir / "fallback-20261228.sqlite3"
+            invalid_daily.write_bytes(b"corrupt daily backup")
+
+            db_path.write_bytes(b"corrupt main db")
+            with mock.patch.object(core, "log_error") as log_mock:
+                recovered = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                self.assertEqual(recovered.recovered_from_backup, valid_pre)
+                self.assertEqual(
+                    [row["title"] for row in recovered.all_pending()],
+                    ["From pre-migration backup"],
+                )
+                self.assertEqual(len(list(Path(temp).glob("fallback.corrupt-*.sqlite3"))), 1)
+                self.assertTrue(invalid_daily.exists())
+                self.assertIn("fallback.backup-20261227-120000", str(log_mock.call_args.args[0]))
+            finally:
+                recovered.close()
+
+    def test_corrupt_database_without_valid_backup_raises_and_keeps_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "broken.sqlite3"
+            store = core.ReminderStore(db_path, auto_backup=False)
+            try:
+                store.add("Will be inaccessible")
+            finally:
+                store.close()
+            corrupt_bytes = b"corrupt-data-kept-intact" * 10
+            db_path.write_bytes(corrupt_bytes)
+            wal_path = Path(str(db_path) + "-wal")
+            shm_path = Path(str(db_path) + "-shm")
+            wal_path.write_bytes(b"keep-wal")
+            shm_path.write_bytes(b"keep-shm")
+            backup_dir = Path(temp) / "backups"
+            backup_dir.mkdir()
+            (backup_dir / "broken-20261228.sqlite3").write_bytes(b"also corrupt")
+
+            with mock.patch.object(core, "log_error") as log_mock:
+                with self.assertRaises(core.DatabaseCorruptionError) as ctx:
+                    core.ReminderStore(db_path, auto_backup=False)
+
+            self.assertIn("corrupt", str(ctx.exception).lower())
+            self.assertIn("no valid backup", str(ctx.exception).lower())
+            self.assertEqual(db_path.read_bytes(), corrupt_bytes)
+            self.assertEqual(wal_path.read_bytes(), b"keep-wal")
+            self.assertTrue(shm_path.exists())
+            self.assertEqual(list(Path(temp).glob("broken.corrupt-*")), [])
+            self.assertTrue(log_mock.called)
+            self.assertIn("no valid backup", str(log_mock.call_args.args[0]).lower())
+
     def test_paused_until_persists_across_restart(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "pause.sqlite3"

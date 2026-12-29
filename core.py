@@ -1556,6 +1556,22 @@ def parse_date_input(
 
 # --- SQLite Persistence & Migration ---
 
+class DatabaseCorruptionError(RuntimeError):
+    """Raised when the main database is corrupt and no valid backup can be restored."""
+
+
+def _quick_check_ok(conn: sqlite3.Connection) -> bool:
+    """True only when ``PRAGMA quick_check`` reports a single healthy ``ok`` row."""
+    try:
+        rows = conn.execute("PRAGMA quick_check").fetchall()
+    except sqlite3.DatabaseError:
+        return False
+    if not rows:
+        return False
+    values = [str(row[0]).strip().lower() for row in rows]
+    return values == ["ok"]
+
+
 class ReminderStore:
     """Thread-safe local SQLite storage for QuickRemind entries."""
 
@@ -1568,15 +1584,190 @@ class ReminderStore:
             self.is_new_database = False
         self.lock = threading.RLock()
         self._listeners: list[Callable[[], None]] = []
+        self.recovered_from_backup: Optional[Path] = None
+        self.corrupt_files: list[Path] = []
+        self.conn: Optional[sqlite3.Connection] = None
+        existed_nonempty = not self.is_new_database
+        if existed_nonempty:
+            try:
+                self._initialize_connection(auto_backup, check_integrity=True)
+            except sqlite3.DatabaseError as exc:
+                # SQLite may delete -wal/-shm sidecars when closing a connection to a
+                # corrupt database, so snapshot them first to preserve the bytes.
+                sidecar_snapshot = self._snapshot_sidecars()
+                self._close_connection_quietly()
+                self._recover_or_raise_corrupt_database(exc, sidecar_snapshot)
+                self._initialize_connection(auto_backup, check_integrity=True)
+        else:
+            self._initialize_connection(auto_backup, check_integrity=False)
+
+    def _sidecar_paths(self) -> tuple[Path, Path]:
+        return Path(str(self.path) + "-wal"), Path(str(self.path) + "-shm")
+
+    def _snapshot_sidecars(self) -> dict[Path, bytes]:
+        snapshot: dict[Path, bytes] = {}
+        for sidecar in self._sidecar_paths():
+            try:
+                if sidecar.is_file():
+                    snapshot[sidecar] = sidecar.read_bytes()
+            except OSError:
+                pass
+        return snapshot
+
+    def _initialize_connection(self, auto_backup: bool, check_integrity: bool) -> None:
         self.conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10.0)
         self.conn.row_factory = sqlite3.Row
         with self.lock:
+            if check_integrity and not _quick_check_ok(self.conn):
+                raise sqlite3.DatabaseError("database failed PRAGMA quick_check")
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.execute("PRAGMA busy_timeout=5000")
             self._init_or_migrate()
             if auto_backup:
                 self.ensure_daily_backup()
+
+    def _close_connection_quietly(self) -> None:
+        conn = self.conn
+        self.conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _is_valid_backup_file(backup_path: Path) -> bool:
+        try:
+            if not backup_path.is_file() or backup_path.stat().st_size == 0:
+                return False
+            conn = sqlite3.connect(str(backup_path), timeout=2.0)
+            try:
+                if not _quick_check_ok(conn):
+                    return False
+                row = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='reminders'"
+                ).fetchone()
+                return row is not None
+            finally:
+                conn.close()
+        except Exception:
+            return False
+
+    def _find_valid_backup(self) -> Optional[Path]:
+        """Find the newest valid daily backup, then the newest valid pre-migration backup."""
+        parent = self.path.parent
+        stem = self.path.stem
+        suffix = self.path.suffix
+        daily_dir = parent / BACKUP_DIR_NAME
+        daily: list[Path] = []
+        try:
+            entries = list(daily_dir.iterdir()) if daily_dir.is_dir() else []
+        except OSError:
+            entries = []
+        for item in entries:
+            name = item.name
+            if not name.startswith(f"{stem}-"):
+                continue
+            if suffix and not name.endswith(suffix):
+                continue
+            end = len(name) - len(suffix) if suffix else len(name)
+            middle = name[len(stem) + 1 : end]
+            if len(middle) == 8 and middle.isdigit():
+                daily.append(item)
+        for candidate in sorted(daily, key=lambda p: p.name, reverse=True):
+            if self._is_valid_backup_file(candidate):
+                return candidate
+
+        pre: list[Path] = []
+        prefix = f"{stem}.backup-"
+        try:
+            entries = list(parent.iterdir())
+        except OSError:
+            entries = []
+        for item in entries:
+            name = item.name
+            if not name.startswith(prefix):
+                continue
+            if suffix and not name.endswith(suffix):
+                continue
+            pre.append(item)
+        for candidate in sorted(pre, key=lambda p: p.name, reverse=True):
+            if self._is_valid_backup_file(candidate):
+                return candidate
+        return None
+
+    def _move_corrupt_files_aside(self, sidecar_snapshot: dict[Path, bytes]) -> list[Path]:
+        """Rename the corrupt DB and any -wal/-shm sidecars to timestamped *.corrupt-* names."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        base = self.path.with_name(f"{self.path.stem}.corrupt-{stamp}{self.path.suffix}")
+        counter = 1
+        while base.exists() or Path(str(base) + "-wal").exists() or Path(str(base) + "-shm").exists():
+            base = self.path.with_name(f"{self.path.stem}.corrupt-{stamp}-{counter}{self.path.suffix}")
+            counter += 1
+        moved: list[Path] = []
+        if self.path.exists():
+            self.path.replace(base)
+            moved.append(base)
+        for suffix in ("-wal", "-shm"):
+            source = Path(str(self.path) + suffix)
+            target = Path(str(base) + suffix)
+            if source.exists():
+                source.replace(target)
+                moved.append(target)
+            elif source in sidecar_snapshot:
+                target.write_bytes(sidecar_snapshot[source])
+                moved.append(target)
+        return moved
+
+    def _restore_sidecar_snapshot(self, sidecar_snapshot: dict[Path, bytes]) -> None:
+        for path, data in sidecar_snapshot.items():
+            try:
+                if not path.exists():
+                    path.write_bytes(data)
+            except OSError:
+                pass
+
+    def _recover_or_raise_corrupt_database(
+        self, cause: Exception, sidecar_snapshot: dict[Path, bytes]
+    ) -> None:
+        backup = self._find_valid_backup()
+        if backup is None:
+            self._restore_sidecar_snapshot(sidecar_snapshot)
+            message = (
+                f"Database {self.path} is corrupt ({cause}) and no valid backup was found "
+                f"in {self.path.parent / BACKUP_DIR_NAME} or pre-migration backups. "
+                "The corrupt database was left untouched."
+            )
+            log_error(message)
+            raise DatabaseCorruptionError(message) from cause
+        try:
+            moved = self._move_corrupt_files_aside(sidecar_snapshot)
+        except Exception as move_exc:
+            message = (
+                f"Database {self.path} is corrupt ({cause}) and the corrupt files could not be "
+                f"moved aside: {move_exc}"
+            )
+            log_error(message)
+            raise DatabaseCorruptionError(message) from move_exc
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if self.path.exists():
+                raise OSError(f"refusing to overwrite existing database file {self.path}")
+            shutil.copy2(backup, self.path)
+        except Exception as copy_exc:
+            message = (
+                f"Database {self.path} is corrupt ({cause}); corrupt files were moved aside to "
+                f"{', '.join(str(p) for p in moved)} but restoring backup {backup} failed: {copy_exc}"
+            )
+            log_error(message)
+            raise DatabaseCorruptionError(message) from copy_exc
+        self.recovered_from_backup = backup
+        self.corrupt_files = moved
+        log_error(
+            f"Database corruption recovered: {self.path} failed integrity check ({cause}); "
+            f"moved corrupt files to {', '.join(str(p) for p in moved)} and restored backup {backup}."
+        )
 
     def add_listener(self, callback: Callable[[], None]) -> None:
         self._listeners.append(callback)
