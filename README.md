@@ -153,6 +153,19 @@ Double-click **`run-tests.bat`**, or from the `quickremind` directory run:
 
 ---
 
+## Publishing to a Private Remote
+
+QuickRemind has no remote configured by default; commits and release tags stay local. To back up or share the repository privately, create an empty private repository with your git host and then push the branch and tags:
+
+```powershell
+git remote add origin <private-repo-url>
+git push -u origin master --tags
+```
+
+The current release is tagged `v<version>` (for example `v0.13.0`); see `CHANGELOG.md` for the full version history.
+
+---
+
 ## Known Limitations
 
 - **Does not wake a sleeping PC:** By design, QuickRemind does not use wake timers or sound alarms while Windows is asleep; it catches up as soon as Windows resumes or QuickRemind starts.
