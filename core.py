@@ -180,8 +180,10 @@ ISO_DATE_RE = re.compile(
     r"\b(?:on\s+)?(?P<year>\d{4})-(?P<month>0?[1-9]|1[0-2])-(?P<day>0?[1-9]|[12]\d|3[01])\b",
     re.IGNORECASE,
 )
+_SLASH_DATE_NUM_PAT = r"(?:0?[1-9]|[12]\d|3[01])"
 SLASH_DATE_RE = re.compile(
-    r"\b(?:on\s+)?(?P<month>0?[1-9]|1[0-2])/(?P<day>0?[1-9]|[12]\d|3[01])(?:/(?P<year>\d{2}|\d{4}))?\b",
+    rf"\b(?:on\s+)?(?P<first>{_SLASH_DATE_NUM_PAT})/(?P<second>{_SLASH_DATE_NUM_PAT})"
+    r"(?:/(?P<year>\d{2}|\d{4}))?\b",
     re.IGNORECASE,
 )
 # "on the 15th" / "on the 1st" (a specific day of an upcoming month). "on" is required
@@ -467,6 +469,107 @@ def safe_date(year: int, month: int, day: int) -> Optional[date]:
         return None
 
 
+# --- Windows short-date day/month order (for slash dates) ---
+
+SHORT_DATE_ORDER_MDY = "MDY"
+SHORT_DATE_ORDER_DMY = "DMY"
+_SHORT_DATE_ORDER_CACHE: Optional[str] = None
+
+
+def infer_short_date_order(short_date_pattern: str) -> Optional[str]:
+    """Infer day/month order from a Windows short-date pattern such as ``M/d/yyyy``."""
+    if not isinstance(short_date_pattern, str):
+        return None
+    # Quoted sections are literals (e.g. ``'day' d/M/yyyy``) and must be ignored.
+    pattern = re.sub(r"'[^']*'", "", short_date_pattern)
+    for token in re.findall(r"[dMy]+", pattern, flags=re.IGNORECASE):
+        first = token[0].lower()
+        if first == "d":
+            return SHORT_DATE_ORDER_DMY
+        if first == "m":
+            return SHORT_DATE_ORDER_MDY
+    return None
+
+
+def _read_windows_short_date_pattern() -> str:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as key:
+        value, _ = winreg.QueryValueEx(key, "sShortDate")
+    return str(value)
+
+
+def _detect_windows_short_date_order() -> str:
+    """Read the current Windows short-date order from the registry, defaulting to MDY."""
+    try:
+        order = infer_short_date_order(_read_windows_short_date_pattern())
+        if order:
+            return order
+    except Exception:
+        pass
+    return SHORT_DATE_ORDER_MDY
+
+
+def get_short_date_order() -> str:
+    """Return the cached Windows short-date day/month order ("MDY" or "DMY")."""
+    global _SHORT_DATE_ORDER_CACHE
+    if _SHORT_DATE_ORDER_CACHE is None:
+        _SHORT_DATE_ORDER_CACHE = _detect_windows_short_date_order()
+    return _SHORT_DATE_ORDER_CACHE
+
+
+def reset_short_date_order_cache() -> None:
+    """Clear the cached locale order (used by tests and after locale changes)."""
+    global _SHORT_DATE_ORDER_CACHE
+    _SHORT_DATE_ORDER_CACHE = None
+
+
+def _resolve_date_order(date_order: Optional[str] = None) -> str:
+    if isinstance(date_order, str):
+        normalized = date_order.strip().upper()
+        if normalized in (SHORT_DATE_ORDER_MDY, SHORT_DATE_ORDER_DMY):
+            return normalized
+    return get_short_date_order()
+
+
+def _resolve_slash_date(
+    first: int,
+    second: int,
+    year_raw: Optional[str],
+    prefer_order: str,
+    now: datetime,
+    eff_time: time,
+) -> tuple[Optional[date], Optional[str], bool]:
+    """Resolve a numeric slash date with locale preference and unambiguous inference.
+
+    Returns ``(resolved_date, order_used, ambiguous)``. When both numbers are <= 12
+    the locale's day/month order wins and the result is flagged ambiguous. Values
+    above 12 pin the order regardless of locale. Impossible dates return ``None``.
+    """
+    if 1 <= first <= 12 and 1 <= second <= 12:
+        order = prefer_order
+        ambiguous = True
+    elif 1 <= second <= 12 and 1 <= first <= 31:
+        order = SHORT_DATE_ORDER_DMY
+        ambiguous = False
+    elif 1 <= first <= 12 and 1 <= second <= 31:
+        order = SHORT_DATE_ORDER_MDY
+        ambiguous = False
+    else:
+        return None, None, False
+    month = second if order == SHORT_DATE_ORDER_DMY else first
+    day = first if order == SHORT_DATE_ORDER_DMY else second
+    if year_raw:
+        year_num = int(year_raw)
+        if year_num < 100:
+            year_num += 2000
+        return safe_date(year_num, month, day), order, ambiguous
+    d_opt = safe_date(now.year, month, day)
+    if d_opt is None or datetime.combine(d_opt, eff_time) <= now:
+        d_opt = safe_date(now.year + 1, month, day)
+    return d_opt, order, ambiguous
+
+
 # --- Recurrence Engine ---
 
 @dataclass(frozen=True)
@@ -652,14 +755,19 @@ class ParsedEntry:
     due_at: Optional[datetime]
     recurrence: Optional[RecurrenceRule] = None
     matched_spans: tuple[tuple[int, int], ...] = ()
+    notes: tuple[str, ...] = ()
 
     def preview_text(self, now: Optional[datetime] = None) -> str:
         if self.due_at is None and self.recurrence is None:
             return f"{self.title}   ·   No due date (saved to list)"
         due_label = format_due_datetime(self.due_at, now=now)
         if self.recurrence is not None:
-            return f"{self.title}   ·   {due_label}   (↻ {self.recurrence.describe()})"
-        return f"{self.title}   ·   {due_label}"
+            text = f"{self.title}   ·   {due_label}   (↻ {self.recurrence.describe()})"
+        else:
+            text = f"{self.title}   ·   {due_label}"
+        if self.notes:
+            text += "   ·   " + "   ·   ".join(self.notes)
+        return text
 
 
 def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -1017,6 +1125,8 @@ def _extract_date(
     spans: list[tuple[int, int]],
     tz: Optional[tzinfo] = None,
     default_time: time = DEFAULT_REMINDER_TIME,
+    date_order: Optional[str] = None,
+    notes: Optional[list[str]] = None,
 ) -> tuple[Optional[datetime], Optional[date]]:
     """Return (full_due_datetime, date_only) if a date expression is found."""
     eff_time = explicit_time or default_time
@@ -1096,23 +1206,24 @@ def _extract_date(
             _mask_span(spans, *m.span())
             return datetime.combine(d_opt, eff_time), d_opt
 
-    # 7. Slash date: 12/03/2027 or 12/03 (MM/DD/YYYY or MM/DD)
+    # 7. Slash date: 12/03/2027 or 12/03 (locale day/month order; unambiguous values any order)
     m = SLASH_DATE_RE.search(text)
     if m and not _overlaps(spans, *m.span()):
-        month_num = int(m.group("month"))
-        day_num = int(m.group("day"))
-        year_raw = m.group("year")
-        if year_raw:
-            year_num = int(year_raw)
-            if year_num < 100:
-                year_num += 2000
-            d_opt = safe_date(year_num, month_num, day_num)
-        else:
-            d_opt = safe_date(now.year, month_num, day_num)
-            if d_opt and datetime.combine(d_opt, eff_time) <= now:
-                d_opt = safe_date(now.year + 1, month_num, day_num)
+        preferred_order = _resolve_date_order(date_order)
+        d_opt, order_used, ambiguous = _resolve_slash_date(
+            int(m.group("first")),
+            int(m.group("second")),
+            m.group("year"),
+            preferred_order,
+            now,
+            eff_time,
+        )
         if d_opt:
             _mask_span(spans, *m.span())
+            if notes is not None and ambiguous and order_used:
+                notes.append(
+                    "Assumes DD/MM" if order_used == SHORT_DATE_ORDER_DMY else "Assumes MM/DD"
+                )
             return datetime.combine(d_opt, eff_time), d_opt
 
     # 8. Named calendar dates: "December 3rd", "December 3rd, 2027", "3rd of December"
@@ -1189,6 +1300,29 @@ def _extract_date(
     return None, None
 
 
+def _has_another_date_phrase(
+    text: str,
+    spans: list[tuple[int, int]],
+    now: datetime,
+    tz: Optional[tzinfo],
+    default_time: time,
+    date_order: Optional[str],
+) -> bool:
+    """True when text outside the matched spans still contains a parseable date-like phrase."""
+    chars = list(text)
+    for start, end in _merge_spans(spans):
+        for idx in range(max(0, start), min(len(chars), end)):
+            chars[idx] = " "
+    remaining = "".join(chars)
+    if not remaining.strip():
+        return False
+    probe_spans: list[tuple[int, int]] = []
+    due, _ = _extract_date(
+        remaining, now, None, probe_spans, tz=tz, default_time=default_time, date_order=date_order
+    )
+    return due is not None
+
+
 # Guarded dateparser fallback: only accept phrases that visibly look like temporal expressions,
 # so normal English thoughts/quotes ("May we be happy", "Read 1984", "March forward") are never
 # silently turned into unintended dates.
@@ -1207,12 +1341,14 @@ def parse_entry(
     now: Optional[datetime] = None,
     tz: Optional[tzinfo] = None,
     default_time: Optional[time] = None,
+    date_order: Optional[str] = None,
 ) -> ParsedEntry:
     """Parse natural-language reminder entry locally into (title, optional due_at, optional recurrence).
 
     Entries without any date or recurrence expression are valid and saved without a due date.
     ``tz`` overrides the system local timezone used for elapsed-time phrases (e.g. "in 2 hours").
     ``default_time`` overrides the 9:00 AM fallback used for date-only/recurring entries.
+    ``date_order`` overrides the Windows short-date order ("MDY" or "DMY") for ambiguous slash dates.
     """
     now = (now or datetime.now()).replace(microsecond=0)
     eff_default_time = default_time or DEFAULT_REMINDER_TIME
@@ -1232,11 +1368,23 @@ def parse_entry(
         return tuple(cleaned)
 
     spans: list[tuple[int, int]] = []
+    notes: list[str] = []
     explicit_time, _ = _extract_time(original, spans)
     recurrence = _extract_recurrence(original, now, explicit_time, spans, default_time=eff_default_time)
     due_dt, explicit_date = _extract_date(
-        original, now, explicit_time, spans, tz=tz, default_time=eff_default_time
+        original,
+        now,
+        explicit_time,
+        spans,
+        tz=tz,
+        default_time=eff_default_time,
+        date_order=date_order,
+        notes=notes,
     )
+    if due_dt is not None and _has_another_date_phrase(
+        original, spans, now, tz, eff_default_time, date_order
+    ):
+        notes.append("Another date-like phrase was kept in the text")
 
     if recurrence is not None:
         # Lock in an anchor weekday for "every week" / "weekly" so rescheduling one occurrence
@@ -1269,11 +1417,23 @@ def parse_entry(
                 )
         first_due = recurrence.first_occurrence(now, explicit_date=explicit_date)
         title = _strip_spans_and_clean(original, spans) or original
-        return ParsedEntry(title=title, due_at=first_due, recurrence=recurrence, matched_spans=_spans_out(spans))
+        return ParsedEntry(
+            title=title,
+            due_at=first_due,
+            recurrence=recurrence,
+            matched_spans=_spans_out(spans),
+            notes=tuple(notes),
+        )
 
     if due_dt is not None:
         title = _strip_spans_and_clean(original, spans) or original
-        return ParsedEntry(title=title, due_at=due_dt, recurrence=None, matched_spans=_spans_out(spans))
+        return ParsedEntry(
+            title=title,
+            due_at=due_dt,
+            recurrence=None,
+            matched_spans=_spans_out(spans),
+            notes=tuple(notes),
+        )
 
     # Time-only entry, e.g., "Call John at 4pm" or "Take walk this evening"
     if explicit_time is not None:
@@ -1316,12 +1476,18 @@ def parse_entry(
                 fallback_spans = list(spans)
                 if idx >= 0:
                     _mask_span(fallback_spans, idx, idx + len(phrase))
+                fallback_notes = list(notes)
+                if idx >= 0 and _has_another_date_phrase(
+                    original, fallback_spans, now, tz, eff_default_time, date_order
+                ):
+                    fallback_notes.append("Another date-like phrase was kept in the text")
                 title = _strip_spans_and_clean(original, fallback_spans) or original
                 return ParsedEntry(
                     title=title,
                     due_at=due_fallback,
                     recurrence=None,
                     matched_spans=_spans_out(fallback_spans),
+                    notes=tuple(fallback_notes),
                 )
 
     # No date or recurrence found -> save cleanly as an undated entry (preserve full original text)
@@ -1340,6 +1506,7 @@ def parse_date_input(
     fallback_time: Optional[time] = None,
     tz: Optional[tzinfo] = None,
     default_time: Optional[time] = None,
+    date_order: Optional[str] = None,
 ) -> datetime:
     """Parse a date/time entered in a Choose Date / Reschedule dialog.
 
@@ -1369,7 +1536,9 @@ def parse_date_input(
 
     # Prefix dummy title so parse_entry extracts any date/time cleanly
     probe = f"Item {cleaned}"
-    parsed = parse_entry(probe, now=now, tz=tz, default_time=default_time)
+    parsed = parse_entry(
+        probe, now=now, tz=tz, default_time=default_time, date_order=date_order
+    )
     if parsed.due_at is not None:
         # If user typed a date without an explicit time and we have a fallback_time, preserve fallback_time
         # unless the input actually contained a time or relative minutes/hours.

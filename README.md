@@ -96,7 +96,7 @@ Everything lives as a single entry in one unified list: tasks, reminders, quotes
 - **Month/day without a year** (e.g. `December 3rd`) automatically selects the next future occurrence.
 - **"On the Nth"** (e.g. `on the 15th`) selects the next future occurrence of that day of the month; if this month's day has already passed (or the month has no such day), it moves to the next month that has it.
 - **"End of month"** means the last day of the current month; if that day's time has already passed, it means the last day of next month.
-- **Numeric slash dates** (`12/03/2027` or `12/03`) use `MM/DD/YYYY` (`MM/DD`) format.
+- **Numeric slash dates** (`12/03/2027` or `12/03`) follow your Windows short-date day/month order (for example `M/d/yyyy` → `MM/DD`, `dd/MM/yyyy` → `DD/MM`), falling back to `MM/DD`. Unambiguous values like `25/12/2027` work in either order, and impossible dates never parse. When both numbers are 12 or less, the preview shows a small note (`Assumes MM/DD` or `Assumes DD/MM`); if a second date-like phrase is left in the title, the preview notes `Another date-like phrase was kept in the text`.
 
 ---
 

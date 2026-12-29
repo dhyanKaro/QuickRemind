@@ -1186,18 +1186,19 @@ class QuickCaptureWindow(QWidget):
             self._repolish_preview()
             return
 
+        note_suffix = ("   ·   " + "   ·   ".join(parsed.notes)) if parsed.notes else ""
         if parsed.due_at is None and parsed.recurrence is None:
             self.preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
             self.preview_label.setObjectName("previewMuted")
         elif parsed.recurrence is not None:
             rule = parsed.recurrence
             self.preview_label.setText(
-                f"↻ {rule.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
+                f"↻ {rule.describe()}   ·   Next: {format_due_detail(parsed.due_at)}{note_suffix}"
             )
             self.preview_label.setObjectName("previewOk")
         else:
             self.preview_label.setText(
-                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”"
+                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”{note_suffix}"
             )
             self.preview_label.setObjectName("previewOk")
         self._repolish_preview()
@@ -2993,18 +2994,19 @@ class QuickRemindApp(QObject):
             self.list_preview_label.style().polish(self.list_preview_label)
             return
 
+        note_suffix = ("   ·   " + "   ·   ".join(parsed.notes)) if parsed.notes else ""
         if parsed.due_at is None and parsed.recurrence is None:
             self.list_preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
             self._set_preview_style(self.list_preview_label, "previewMuted")
         elif parsed.recurrence is not None:
             self.list_preview_label.setText(
                 f"↻ {parsed.recurrence.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
-                f"   ·   Saved as: “{parsed.title}”"
+                f"   ·   Saved as: “{parsed.title}”{note_suffix}"
             )
             self._set_preview_style(self.list_preview_label, "previewOk")
         else:
             self.list_preview_label.setText(
-                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”"
+                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”{note_suffix}"
             )
             self._set_preview_style(self.list_preview_label, "previewOk")
 

@@ -226,9 +226,100 @@ class NaturalDateParsingTests(unittest.TestCase):
         )
 
     def test_slash_calendar_date(self) -> None:
-        entry = core.parse_entry("Submit renewal 12/03/2027", self.now)
+        entry = core.parse_entry("Submit renewal 12/03/2027", self.now, date_order="MDY")
         self.assertEqual(entry.title, "Submit renewal")
         self.assertEqual(entry.due_at, datetime(2027, 12, 3, 9, 0, 0))
+        self.assertIn("Assumes MM/DD", entry.notes)
+
+    def test_slash_dates_follow_injected_locale_order(self) -> None:
+        mdy = core.parse_entry("Submit renewal 12/03/2027", self.now, date_order="MDY")
+        self.assertEqual(mdy.due_at, datetime(2027, 12, 3, 9, 0, 0))
+        self.assertIn("Assumes MM/DD", mdy.notes)
+
+        dmy = core.parse_entry("Submit renewal 12/03/2027", self.now, date_order="DMY")
+        self.assertEqual(dmy.due_at, datetime(2027, 3, 12, 9, 0, 0))
+        self.assertIn("Assumes DD/MM", dmy.notes)
+
+        # Year-less ambiguous dates use the locale order and roll forward if passed.
+        self.assertEqual(
+            core.parse_entry("Renew 12/03", self.now, date_order="MDY").due_at,
+            datetime(2027, 12, 3, 9, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Renew 12/03", self.now, date_order="DMY").due_at,
+            datetime(2027, 3, 12, 9, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_date_input("12/03/2027", now=self.now, date_order="DMY"),
+            datetime(2027, 3, 12, 9, 0, 0),
+        )
+
+    def test_slash_unambiguous_and_invalid_dates(self) -> None:
+        for order in ("MDY", "DMY"):
+            with self.subTest(order=order):
+                cross = core.parse_entry("Delivery 25/12/2027", self.now, date_order=order)
+                self.assertEqual(cross.due_at, datetime(2027, 12, 25, 9, 0, 0))
+                self.assertEqual(cross.notes, ())
+                cross2 = core.parse_entry("Delivery 12/25/2027", self.now, date_order=order)
+                self.assertEqual(cross2.due_at, datetime(2027, 12, 25, 9, 0, 0))
+                self.assertEqual(cross2.notes, ())
+                # Unambiguous year-less date rolls to next future occurrence.
+                self.assertEqual(
+                    core.parse_entry("Delivery 25/12", self.now, date_order=order).due_at,
+                    datetime(2027, 12, 25, 9, 0, 0),
+                )
+
+        for text in ("Bad 31/02/2027", "Bad 02/31/2027", "Bad 13/13/2027", "Bad 25/25/2027"):
+            for order in ("MDY", "DMY"):
+                with self.subTest(text=text, order=order):
+                    entry = core.parse_entry(text, self.now, date_order=order)
+                    self.assertIsNone(entry.due_at)
+                    self.assertEqual(entry.matched_spans, ())
+
+    def test_ambiguous_slash_date_preview_note(self) -> None:
+        entry = core.parse_entry("Submit renewal 12/03/2027", self.now, date_order="DMY")
+        self.assertIn("Assumes DD/MM", entry.preview_text(self.now))
+        self.assertEqual(entry.title, "Submit renewal")
+        # Unambiguous dates never add an assumption note.
+        self.assertEqual(
+            core.parse_entry("Delivery 25/12/2027", self.now, date_order="MDY").notes, ()
+        )
+
+    def test_second_date_phrase_kept_in_title_with_note(self) -> None:
+        entry = core.parse_entry(
+            "Submit 12/03/2027 or 12/04/2027", self.now, date_order="MDY"
+        )
+        self.assertEqual(entry.due_at, datetime(2027, 12, 3, 9, 0, 0))
+        self.assertIn("12/04/2027", entry.title)
+        self.assertIn("Another date-like phrase was kept in the text", entry.notes)
+        self.assertIn("Assumes MM/DD", entry.notes)
+        self.assertIn("Another date-like phrase was kept in the text", entry.preview_text(self.now))
+
+        single = core.parse_entry("Submit 12/03/2027", self.now, date_order="MDY")
+        self.assertNotIn("Another date-like phrase was kept in the text", single.notes)
+
+    def test_short_date_order_detection_and_cache(self) -> None:
+        self.assertEqual(core.infer_short_date_order("dd/MM/yyyy"), "DMY")
+        self.assertEqual(core.infer_short_date_order("M/d/yyyy"), "MDY")
+        self.assertEqual(core.infer_short_date_order("yyyy-MM-dd"), "MDY")
+        self.assertEqual(core.infer_short_date_order("'day' d/M/yyyy"), "DMY")
+        self.assertIsNone(core.infer_short_date_order("yyyy"))
+
+        core.reset_short_date_order_cache()
+        try:
+            with mock.patch.object(core, "_detect_windows_short_date_order", return_value="DMY") as detect:
+                self.assertEqual(core.get_short_date_order(), "DMY")
+                self.assertEqual(core.get_short_date_order(), "DMY")
+                self.assertEqual(detect.call_count, 1)
+        finally:
+            core.reset_short_date_order_cache()
+
+        core.reset_short_date_order_cache()
+        try:
+            with mock.patch.object(core, "_read_windows_short_date_pattern", side_effect=OSError("no registry")):
+                self.assertEqual(core._detect_windows_short_date_order(), "MDY")
+        finally:
+            core.reset_short_date_order_cache()
 
     def test_iso_calendar_date_with_time(self) -> None:
         entry = core.parse_entry("Submit form 2027-01-12 at 3:30pm", self.now)
