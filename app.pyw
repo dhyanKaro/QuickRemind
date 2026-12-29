@@ -63,7 +63,6 @@ try:
         QAction,
         QCursor,
         QFont,
-        QFontDatabase,
         QFontMetrics,
         QGuiApplication,
         QIcon,
@@ -491,45 +490,23 @@ THEMES: dict[str, dict[str, str]] = {
 ACTIVE_THEME_NAME = "light"
 
 # ---------------------------------------------------------------------------
-# Typography: bundled Inter (OFL, assets/fonts/Inter.ttf) with Segoe UI fallback.
+# Typography: native Windows 11 Segoe UI Variable with Segoe UI fallback.
 # Fluent 2 type ramp: 12px caption, 14px body, 20px subtitle. Sizes are pixels.
 # ---------------------------------------------------------------------------
 
-FONT_DIR = _HERE / "assets" / "fonts"
-FONT_FILE = FONT_DIR / "Inter.ttf"
+FONT_FAMILY = "Segoe UI Variable"
 FALLBACK_FONT_FAMILY = "Segoe UI"
+FONT_FAMILIES = (FONT_FAMILY, FALLBACK_FONT_FAMILY)
 FONT_SIZE_SMALL = 12
 FONT_SIZE_BODY = 14
 FONT_SIZE_TITLE = 20
 FONT_SIZE_CAPTURE = 18
 
-_BUNDLED_FONT_FAMILY: Optional[str] = None
-
-
-def load_bundled_font() -> str:
-    """Register the bundled Inter font (idempotent) and return its family name.
-
-    Falls back to Segoe UI when the asset is missing or cannot be loaded.
-    """
-    global _BUNDLED_FONT_FAMILY
-    if _BUNDLED_FONT_FAMILY is not None:
-        return _BUNDLED_FONT_FAMILY
-    family = FALLBACK_FONT_FAMILY
-    if FONT_FILE.is_file():
-        try:
-            font_id = QFontDatabase.addApplicationFont(str(FONT_FILE))
-            families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
-            if families:
-                family = families[0]
-        except Exception:
-            family = FALLBACK_FONT_FAMILY
-    _BUNDLED_FONT_FAMILY = family
-    return family
-
 
 def app_font(pixel_size: int = FONT_SIZE_BODY, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    """QFont for the bundled app typeface at a pixel size (never hardcode a family elsewhere)."""
-    font = QFont(load_bundled_font())
+    """QFont for the native app font stack at a pixel size (never hardcode a family elsewhere)."""
+    font = QFont()
+    font.setFamilies(list(FONT_FAMILIES))
     font.setPixelSize(int(pixel_size))
     font.setWeight(weight)
     return font
@@ -594,17 +571,16 @@ def build_palette(theme_name: str = "light") -> QPalette:
 def build_stylesheet(theme_name: str = "light") -> str:
     """Flat Fluent 2-inspired stylesheet.
 
-    Type ramp: 12px caption/meta, 14px body, 20px window title (family: bundled Inter).
+    Type ramp: 12px caption/meta, 14px body, 20px window title (family: Segoe UI Variable).
     Radii: 6px controls, 8px panels/menus, 10px floating capture card.
     List rows are flat (transparent with a bottom divider) rather than bordered cards.
     """
     check_url = _ensure_check_image()
     t = _theme(theme_name)
-    family = load_bundled_font()
     return f"""
     QWidget {{
         color: {t['text_primary']};
-        font-family: "{family}", "{FALLBACK_FONT_FAMILY}";
+        font-family: "{FONT_FAMILY}", "{FALLBACK_FONT_FAMILY}";
     }}
     QMainWindow, QDialog, QMessageBox, QWidget#pageRoot {{
         background: {t['window_bg']};
@@ -915,7 +891,6 @@ def apply_theme_to_app(app, theme_name: str = "light") -> None:
     global ACTIVE_THEME_NAME
     normalized = "dark" if theme_name == "dark" else "light"
     ACTIVE_THEME_NAME = normalized
-    load_bundled_font()
     app.setFont(app_font(FONT_SIZE_BODY))
     app.setPalette(build_palette(normalized))
     app.setStyleSheet(build_stylesheet(normalized))
@@ -1136,6 +1111,7 @@ class QuickCaptureWindow(QWidget):
         header.addStretch(1)
         hint = QLabel("Enter to save  ·  Esc to close  ·  Ctrl+L for list")
         hint.setObjectName("hint")
+        hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(hint)
         layout.addLayout(header)
 
@@ -2764,7 +2740,13 @@ class QuickRemindApp(QObject):
         # Size the popup generously so every action button is always visible, clamped to the cursor monitor.
         card_height = 128
         target_h = min(640, 132 + count * card_height)
-        w = max(700, self.due_window.width())
+        content_w = self.due_content.minimumSizeHint().width()
+        root_margins = self.due_root_layout.contentsMargins()
+        w = max(
+            700,
+            self.due_window.width(),
+            content_w + root_margins.left() + root_margins.right(),
+        )
         h = max(250, target_h)
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is not None:

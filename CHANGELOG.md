@@ -2,6 +2,11 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings name the commit that set that version in `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.13.1 (2026-12-30)
+
+### Fixed
+- **Restored native Windows 11 typography.** All text now uses the system `Segoe UI Variable` family with `Segoe UI` fallback instead of the previous bundled font, fixing aliased/irregular small text (12–14 px) while keeping the flat Fluent layout, colors, 12/14/18/20 px type ramp, and weights unchanged. Removed the bundled font asset and license files.
+
 ## 0.13.0 (2026-12-29) · `c3aac09`
 
 ### Added
@@ -99,7 +104,7 @@ All notable user-visible changes to QuickRemind, newest first. Version headings 
 ## 0.5.0 (2026-12-29) · `90d0b64`
 
 ### Changed
-- **Flat Fluent-style list and bundled Inter font.** Borderless rows separated by dividers with hover/focus tints and a left accent bar on overdue rows; `Tomorrow`, `Date...`, and `Edit` stay hidden until row hover or keyboard focus; refreshed light/dark theme tokens and a Fluent 2-inspired 12/14/20 px type ramp.
+- **Flat Fluent-style list.** Borderless rows separated by dividers with hover/focus tints and a left accent bar on overdue rows; `Tomorrow`, `Date...`, and `Edit` stay hidden until row hover or keyboard focus; refreshed light/dark theme tokens and a Fluent 2-inspired 12/14/20 px type ramp.
 
 ## 0.4.6 (2026-12-28) · `43f9c7e`
 

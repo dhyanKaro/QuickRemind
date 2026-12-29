@@ -3024,15 +3024,23 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
-    def test_bundled_inter_font_is_loaded(self) -> None:
-        self.assertTrue(app.FONT_FILE.is_file(), "bundled Inter font asset is missing")
-        self.assertEqual(app.load_bundled_font(), "Inter")
+    def test_native_segoe_ui_variable_font_stack(self) -> None:
         font = app.app_font(app.FONT_SIZE_BODY)
-        self.assertEqual(font.family(), "Inter")
+        self.assertEqual(font.family(), "Segoe UI Variable")
+        self.assertEqual(list(font.families()), ["Segoe UI Variable", "Segoe UI"])
         self.assertEqual(font.pixelSize(), app.FONT_SIZE_BODY)
-        # The theme applies the bundled family both to the app font and the stylesheet
-        self.assertIn('font-family: "Inter"', app.build_stylesheet("light"))
-        self.assertEqual(self.qapp.font().family(), "Inter")
+        self.assertEqual(font.weight(), app.QFont.Weight.Normal)
+        title_font = app.app_font(app.FONT_SIZE_TITLE, app.QFont.Weight.DemiBold)
+        self.assertEqual(title_font.pixelSize(), app.FONT_SIZE_TITLE)
+        self.assertEqual(title_font.weight(), app.QFont.Weight.DemiBold)
+        self.assertEqual(list(title_font.families()), ["Segoe UI Variable", "Segoe UI"])
+        # The theme requests the native Windows 11 stack in QSS and on the app font.
+        css = app.build_stylesheet("light")
+        self.assertIn('font-family: "Segoe UI Variable", "Segoe UI";', css)
+        app_font = self.qapp.font()
+        self.assertEqual(app_font.family(), "Segoe UI Variable")
+        self.assertEqual(list(app_font.families()), ["Segoe UI Variable", "Segoe UI"])
+        self.assertEqual(app_font.pixelSize(), app.FONT_SIZE_BODY)
 
     def test_list_row_secondary_actions_reveal_on_focus_and_hover(self) -> None:
         from PySide6.QtCore import QEvent
