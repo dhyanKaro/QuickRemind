@@ -2,6 +2,11 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings name the commit that set that version in `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.13.3 (2026-12-30)
+
+### Fixed
+- **Compact, stable due popup.** The due reminder window now sizes its height from actual content (compact header, tighter margins/card spacing, capped height with scrolling only for long lists) instead of a fixed minimum/estimated band, and its minimum width is content-safe from the five-action row (about 600 px on Windows). After creation, rebuilds (Done/Snooze/Tomorrow/Next Week/Choose Date or newly due reminders) keep the current top-left position and width, respecting manual drags/resizes instead of re-anchoring from the cursor.
+
 ## 0.13.2 (2026-12-30)
 
 ### Changed

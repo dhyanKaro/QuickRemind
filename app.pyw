@@ -184,6 +184,11 @@ POLL_INTERVAL_MS = 2000
 SLEEP_GAP_THRESHOLD_SECONDS = 25.0
 TOAST_DURATION_MS = 2400
 UNDO_TOAST_DURATION_MS = 6000
+DUE_POPUP_MIN_WIDTH = 600
+DUE_POPUP_MAX_HEIGHT = 560
+DUE_POPUP_SCREEN_MARGIN = 8
+DUE_POPUP_INITIAL_OFFSET_X = 22
+DUE_POPUP_INITIAL_OFFSET_Y = 28
 
 
 class _Win32Api:
@@ -657,6 +662,11 @@ def build_stylesheet(theme_name: str = "light") -> str:
     }}
     QLabel#appTitle {{
         font-size: 20px;
+        font-weight: 600;
+        color: {t['text_title']};
+    }}
+    QLabel#dueTitle {{
+        font-size: 16px;
         font-weight: 600;
         color: {t['text_title']};
     }}
@@ -2679,18 +2689,19 @@ class QuickRemindApp(QObject):
             | Qt.WindowType.WindowTitleHint
             | Qt.WindowType.WindowCloseButtonHint
         )
-        win.setMinimumWidth(680)
-        win.setMinimumHeight(245)
+        win.setMinimumWidth(DUE_POPUP_MIN_WIDTH)
         win.setObjectName("pageRoot")
         win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
 
         self.due_root_layout = QVBoxLayout(win)
-        self.due_root_layout.setContentsMargins(16, 14, 16, 12)
-        self.due_root_layout.setSpacing(10)
+        self.due_root_layout.setContentsMargins(14, 10, 14, 10)
+        self.due_root_layout.setSpacing(8)
 
         header = QHBoxLayout()
+        header.setSpacing(6)
+        self.due_header_layout = header
         self.due_header_label = QLabel("Reminder due")
-        self.due_header_label.setObjectName("appTitle")
+        self.due_header_label.setObjectName("dueTitle")
         header.addWidget(self.due_header_label)
         header.addStretch(1)
         open_list_btn = make_button("Open List", "rowAction", win)
@@ -2706,12 +2717,14 @@ class QuickRemindApp(QObject):
         self.due_content.setObjectName("transparentPane")
         self.due_cards_layout = QVBoxLayout(self.due_content)
         self.due_cards_layout.setContentsMargins(0, 0, 4, 0)
-        self.due_cards_layout.setSpacing(8)
+        self.due_cards_layout.setSpacing(6)
         self.due_cards_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.due_scroll.setWidget(self.due_content)
         self.due_root_layout.addWidget(self.due_scroll, 1)
 
         footer = QHBoxLayout()
+        footer.setSpacing(6)
+        self.due_footer_layout = footer
         footer_note = QLabel("Closing keeps reminders in your list.")
         footer_note.setObjectName("muted")
         footer.addWidget(footer_note)
@@ -2722,11 +2735,11 @@ class QuickRemindApp(QObject):
         footer.addWidget(close_btn)
         self.due_root_layout.addLayout(footer)
 
-        self._populate_due_window(ordered_rows)
+        self._populate_due_window(ordered_rows, initial=True)
         win.show()
         win.raise_()
 
-    def _populate_due_window(self, rows: list) -> None:
+    def _populate_due_window(self, rows: list, initial: bool = False) -> None:
         if self.due_window is None:
             return
         # Clear existing cards
@@ -2741,28 +2754,75 @@ class QuickRemindApp(QObject):
         self.due_header_label.setText("Reminder due" if count == 1 else f"{count} reminders due")
 
         for row in rows:
-            self.due_cards_layout.addWidget(self._build_due_card(row, now))
+            card = self._build_due_card(row, now)
+            self.due_cards_layout.addWidget(card)
+            card.show()
 
-        # Size the popup generously so every action button is always visible, clamped to the cursor monitor.
-        card_height = 128
-        target_h = min(640, 132 + count * card_height)
-        content_w = self.due_content.minimumSizeHint().width()
+        self.due_cards_layout.invalidate()
+        self.due_cards_layout.activate()
+        content_h = max(1, self.due_cards_layout.sizeHint().height())
+        header_h = max(1, self.due_header_layout.sizeHint().height())
+        footer_h = max(1, self.due_footer_layout.sizeHint().height())
         root_margins = self.due_root_layout.contentsMargins()
-        w = max(
-            700,
-            self.due_window.width(),
-            content_w + root_margins.left() + root_margins.right(),
+        root_spacing = self.due_root_layout.spacing()
+        natural_h = (
+            root_margins.top()
+            + header_h
+            + root_spacing
+            + content_h
+            + root_spacing
+            + footer_h
+            + root_margins.bottom()
         )
-        h = max(250, target_h)
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        if screen is not None:
-            geo = screen.availableGeometry()
-            x = geo.x() + geo.width() - w - 22
-            y = geo.y() + 28
-            clamped = clamp_rect_to_screen(QRect(x, y, w, h), geo, margin=8)
-            self.due_window.setGeometry(clamped)
-        else:
-            self.due_window.resize(w, h)
+
+        if initial:
+            content_w = self.due_content.minimumSizeHint().width()
+            required_w = max(
+                DUE_POPUP_MIN_WIDTH,
+                content_w + root_margins.left() + root_margins.right(),
+            )
+            self.due_window.setMinimumWidth(required_w)
+            w = required_w
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            if screen is not None:
+                geo = screen.availableGeometry()
+                max_h = max(
+                    1,
+                    min(
+                        DUE_POPUP_MAX_HEIGHT,
+                        geo.height() - 2 * DUE_POPUP_SCREEN_MARGIN,
+                    ),
+                )
+                h = min(natural_h, max_h)
+                x = geo.x() + geo.width() - w - DUE_POPUP_INITIAL_OFFSET_X
+                y = geo.y() + DUE_POPUP_INITIAL_OFFSET_Y
+                clamped = clamp_rect_to_screen(
+                    QRect(x, y, w, h), geo, margin=DUE_POPUP_SCREEN_MARGIN
+                )
+                self.due_window.setGeometry(clamped)
+            else:
+                self.due_window.resize(w, min(natural_h, DUE_POPUP_MAX_HEIGHT))
+            return
+
+        # Rebuilds keep the current top-left position and width (including manual drags/resizes);
+        # only the height follows the content, capped to the screen area below the current top.
+        pos = self.due_window.pos()
+        w = self.due_window.width()
+        max_h = DUE_POPUP_MAX_HEIGHT
+        screen_rect = screen_rect_for_point(pos)
+        if screen_rect.isValid() and not screen_rect.isEmpty():
+            bottom_limit = screen_rect.y() + screen_rect.height() - DUE_POPUP_SCREEN_MARGIN
+            max_h = max(
+                1,
+                min(
+                    DUE_POPUP_MAX_HEIGHT,
+                    screen_rect.height() - 2 * DUE_POPUP_SCREEN_MARGIN,
+                    bottom_limit - pos.y(),
+                ),
+            )
+        h = min(natural_h, max_h)
+        self.due_window.move(pos)
+        self.due_window.resize(w, h)
 
     def _build_due_card(self, row, now: datetime) -> QWidget:
         rid = int(row["id"])
@@ -2773,8 +2833,8 @@ class QuickRemindApp(QObject):
         card = QFrame()
         card.setObjectName("overdueCard" if is_overdue else "card")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 11, 14, 11)
-        lay.setSpacing(4)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(3)
 
         title = QLabel(row["title"])
         title.setObjectName("cardTitleOverdue" if is_overdue else "cardTitle")
@@ -2790,7 +2850,7 @@ class QuickRemindApp(QObject):
         lay.addWidget(meta)
 
         actions = QHBoxLayout()
-        actions.setContentsMargins(0, 6, 0, 0)
+        actions.setContentsMargins(0, 4, 0, 0)
         actions.setSpacing(6)
 
         done_btn = make_button("Done", "primary", card)

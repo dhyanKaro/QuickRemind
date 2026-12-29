@@ -2100,7 +2100,8 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.qapp.processEvents()
                 self.assertIsNotNone(qr.due_window)
                 self.assertIn(overdue_id, qr.displayed_due_ids)
-                self.assertGreaterEqual(qr.due_window.minimumWidth(), 680)
+                self.assertGreaterEqual(qr.due_window.minimumWidth(), app.DUE_POPUP_MIN_WIDTH)
+                self.assertLess(qr.due_window.minimumHeight(), 245)
                 # Regression: due window must not apply a local QWidget stylesheet that overrides button colors
                 self.assertEqual(qr.due_window.styleSheet(), "")
                 self.assertEqual(qr.due_window.objectName(), "pageRoot")
@@ -2287,6 +2288,127 @@ class QtUiSmokeTests(unittest.TestCase):
                     ]
                     self.assertIn("Overdue", section_headers)
                     self.assertEqual(store.get(overdue_id)["status"], "pending")
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_due_popup_compact_height_and_actions_fit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "due_compact.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                now = datetime.now()
+                store.add("Short due reminder", due=now - timedelta(minutes=10), now=now)
+                qr.present_due_reminders(store.due_for_alert(now, catch_up=True), now=now)
+                self.qapp.processEvents()
+                win = qr.due_window
+                self.assertIsNotNone(win)
+                self.assertEqual(win.windowTitle(), "QuickRemind - Due")
+                self.assertEqual(win.objectName(), "pageRoot")
+                self.assertEqual(win.styleSheet(), "")
+                self.assertEqual(qr.due_header_label.objectName(), "dueTitle")
+                self.assertEqual(qr.due_header_label.text(), "Reminder due")
+                self.assertGreaterEqual(win.minimumWidth(), app.DUE_POPUP_MIN_WIDTH)
+                self.assertLess(win.minimumHeight(), 245)
+
+                # Single short reminder: height comes from actual header/card/footer content.
+                content_h = qr.due_cards_layout.sizeHint().height()
+                header_h = qr.due_header_layout.sizeHint().height()
+                footer_h = qr.due_footer_layout.sizeHint().height()
+                margins = qr.due_root_layout.contentsMargins()
+                spacing = qr.due_root_layout.spacing()
+                natural_h = (
+                    margins.top()
+                    + header_h
+                    + spacing
+                    + content_h
+                    + spacing
+                    + footer_h
+                    + margins.bottom()
+                )
+                self.assertEqual(win.height(), natural_h)
+                self.assertEqual(qr.due_scroll.height(), content_h)
+                self.assertLess(win.height(), 245)
+                self.assertGreaterEqual(win.height(), 120)
+
+                action_buttons = [
+                    btn
+                    for btn in win.findChildren(app.QPushButton)
+                    if btn.text() in ("Done", "Tomorrow", "Next Week", "Snooze", "Choose Date…")
+                ]
+                self.assertEqual(len(action_buttons), 5)
+                row_tops = {
+                    btn.mapTo(win, app.QPoint(0, 0)).y() for btn in action_buttons
+                }
+                self.assertEqual(len(row_tops), 1, f"Actions wrapped onto multiple rows: {row_tops}")
+                right_edge = max(
+                    btn.mapTo(win, btn.rect().topRight()).x() for btn in action_buttons
+                )
+                bottom_edge = max(
+                    btn.mapTo(win, btn.rect().bottomRight()).y() for btn in action_buttons
+                )
+                self.assertLessEqual(right_edge, win.width())
+                self.assertLessEqual(bottom_edge, win.height())
+
+                # Many due items: cap height and let the scroll area scroll.
+                for i in range(8):
+                    store.add(f"Extra due {i}", due=now - timedelta(minutes=20 + i), now=now)
+                qr.present_due_reminders(store.due_for_alert(now, catch_up=True), now=now)
+                self.qapp.processEvents()
+                self.assertLessEqual(win.height(), app.DUE_POPUP_MAX_HEIGHT)
+                self.assertGreater(qr.due_cards_layout.sizeHint().height(), win.height())
+                self.assertGreater(qr.due_scroll.verticalScrollBar().maximum(), 0)
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
+    def test_due_popup_preserves_position_and_width_across_rebuilds(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "due_anchor.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                now = datetime.now()
+                first_id = store.add("First due", due=now - timedelta(minutes=10), now=now)
+                second_id = store.add("Second due", due=now - timedelta(minutes=5), now=now)
+                qr.present_due_reminders(store.due_for_alert(now, catch_up=True), now=now)
+                self.qapp.processEvents()
+                win = qr.due_window
+                self.assertIsNotNone(win)
+                self.assertEqual(len(qr.displayed_due_ids), 2)
+                initial_pos = win.pos()
+                initial_width = win.width()
+                initial_height = win.height()
+
+                # Done on one of multiple reminders keeps position/width and shrinks height.
+                qr._handle_due_action(first_id, "done")
+                self.qapp.processEvents()
+                self.assertIsNotNone(qr.due_window)
+                self.assertEqual(win.pos(), initial_pos)
+                self.assertEqual(win.width(), initial_width)
+                self.assertLess(win.height(), initial_height)
+                remaining = store.due_pending(datetime.now())
+                self.assertEqual([int(r["id"]) for r in remaining], [second_id])
+
+                # Manual user move must survive a rebuild.
+                moved = app.QPoint(45, 70)
+                win.move(moved)
+                self.qapp.processEvents()
+                self.assertEqual(win.pos(), moved)
+                width_before = win.width()
+                height_before = win.height()
+                qr._populate_due_window(remaining)
+                self.qapp.processEvents()
+                self.assertEqual(win.pos(), moved)
+                self.assertEqual(win.width(), width_before)
+                self.assertEqual(win.height(), height_before)
+
+                # Another reminder becoming due while open also keeps the anchor.
+                store.add("Third due", due=now - timedelta(minutes=2), now=now)
+                qr.present_due_reminders(store.due_for_alert(datetime.now(), catch_up=True))
+                self.qapp.processEvents()
+                self.assertEqual(win.pos(), moved)
+                self.assertEqual(win.width(), width_before)
+                self.assertEqual(len(qr.displayed_due_ids), 2)
             finally:
                 qr.shutdown()
                 self.qapp.processEvents()
