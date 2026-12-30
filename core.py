@@ -22,6 +22,7 @@ else:
 
 APP_NAME = "QuickRemind"
 DEFAULT_REMINDER_TIME = time(9, 0)
+EVENING_SNOOZE_CUTOFF = time(18, 0)
 
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
 DB_PATH = APP_DIR / "quickremind.sqlite3"
@@ -408,6 +409,22 @@ def classify_due_bucket(due_at: Optional[datetime], now: Optional[datetime] = No
     if day_offset == 1:
         return "tomorrow"
     return "upcoming"
+
+
+def snooze_menu_presets(now: Optional[datetime] = None) -> tuple[tuple[str, str], ...]:
+    """Return ``(label, preset)`` pairs for the due popup Snooze menu.
+
+    Before 6:00 PM the third option is This Evening (today 6:00 PM). From
+    6:00 PM onward, when this evening has passed or arrived, it becomes
+    Tomorrow Morning (tomorrow 9:00 AM).
+    """
+    current = now or datetime.now()
+    options = [("10 Minutes", "snooze_10m"), ("1 Hour", "snooze_1h")]
+    if current.time() < EVENING_SNOOZE_CUTOFF:
+        options.append(("This Evening", "this_evening"))
+    else:
+        options.append(("Tomorrow Morning", "tomorrow_morning"))
+    return tuple(options)
 
 
 def parse_number(value: str) -> Optional[int]:
@@ -2170,7 +2187,8 @@ class ReminderStore:
 
         Presets: 'snooze'/'snooze_10m' (10 elapsed minutes), 'snooze_1h' (1 elapsed
         hour), 'this_evening' (today 6:00 PM; tomorrow 9:00 AM once that has passed),
-        'tomorrow', and 'next_week'. Elapsed snoozes use DST-safe add_elapsed_local.
+        'tomorrow_morning' (tomorrow 9:00 AM), 'tomorrow', and 'next_week'. Elapsed
+        snoozes use DST-safe add_elapsed_local.
         """
         now_dt = (now or datetime.now()).replace(microsecond=0)
         with self.lock:
@@ -2196,11 +2214,13 @@ class ReminderStore:
             elif preset == "snooze_1h":
                 target = add_elapsed_local(now_dt, timedelta(hours=1), tz=tz)
             elif preset == "this_evening":
-                evening = datetime.combine(now_dt.date(), time(18, 0, 0))
+                evening = datetime.combine(now_dt.date(), EVENING_SNOOZE_CUTOFF)
                 if evening > now_dt:
                     target = evening
                 else:
                     target = datetime.combine(now_dt.date() + timedelta(days=1), DEFAULT_REMINDER_TIME)
+            elif preset == "tomorrow_morning":
+                target = datetime.combine(now_dt.date() + timedelta(days=1), DEFAULT_REMINDER_TIME)
             elif preset == "tomorrow":
                 target = datetime.combine(now_dt.date() + timedelta(days=1), preferred_time)
             elif preset == "next_week":
@@ -2421,6 +2441,7 @@ class ReminderStore:
             "snooze_10m",
             "snooze_1h",
             "this_evening",
+            "tomorrow_morning",
             "tomorrow",
             "next_week",
         ):

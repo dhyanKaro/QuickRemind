@@ -45,6 +45,7 @@ from core import (  # noqa: E402
     log_error,
     parse_date_input,
     parse_entry,
+    snooze_menu_presets,
 )
 
 try:
@@ -2685,6 +2686,7 @@ class QuickRemindApp(QObject):
     # --- 2. Due Reminder Notification Popup & Rescheduling ---
 
     def present_due_reminders(self, new_rows: list, now: Optional[datetime] = None) -> None:
+        now_dt = now or datetime.now()
         new_by_id = {int(r["id"]): r for r in new_rows}
         # Only merge newly due rows with the IDs already open in the popup. Do not pull in
         # other overdue reminders the user already dismissed; catch_up=True already includes
@@ -2692,7 +2694,7 @@ class QuickRemindApp(QObject):
         wanted_ids = set(self.displayed_due_ids) | set(new_by_id)
         overdue_by_id = {
             int(r["id"]): r
-            for r in self.store.due_pending(now or datetime.now())
+            for r in self.store.due_pending(now_dt)
             if int(r["id"]) in wanted_ids
         }
         for rid, row in new_by_id.items():
@@ -2708,7 +2710,7 @@ class QuickRemindApp(QObject):
             return
 
         if self.due_window is not None:
-            self._populate_due_window(ordered_rows)
+            self._populate_due_window(ordered_rows, now=now_dt)
             self.due_window.show()
             self.due_window.raise_()
             return
@@ -2769,11 +2771,13 @@ class QuickRemindApp(QObject):
         footer.addWidget(close_btn)
         self.due_root_layout.addLayout(footer)
 
-        self._populate_due_window(ordered_rows, initial=True)
+        self._populate_due_window(ordered_rows, initial=True, now=now_dt)
         win.show()
         win.raise_()
 
-    def _populate_due_window(self, rows: list, initial: bool = False) -> None:
+    def _populate_due_window(
+        self, rows: list, initial: bool = False, now: Optional[datetime] = None
+    ) -> None:
         if self.due_window is None:
             return
         # Clear existing cards
@@ -2783,7 +2787,7 @@ class QuickRemindApp(QObject):
             if w is not None:
                 w.deleteLater()
 
-        now = datetime.now()
+        now = now or datetime.now()
         count = len(rows)
         self.due_header_label.setText("Reminder due" if count == 1 else f"{count} reminders due")
 
@@ -2907,11 +2911,7 @@ class QuickRemindApp(QObject):
         snooze_btn.setToolTip("Snooze for a preset duration")
         snooze_menu = QMenu(snooze_btn)
         snooze_menu.setObjectName("dueSnoozeMenu")
-        for label, preset in (
-            ("10 Minutes", "snooze_10m"),
-            ("1 Hour", "snooze_1h"),
-            ("This Evening", "this_evening"),
-        ):
+        for label, preset in snooze_menu_presets(now):
             menu_action = snooze_menu.addAction(label)
             menu_action.setToolTip(f"Snooze for {label.lower()}")
             menu_action.triggered.connect(

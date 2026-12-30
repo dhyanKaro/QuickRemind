@@ -50,8 +50,8 @@ scheduled time passed), QuickRemind pops up with Done, Tomorrow, Next Week,
 Snooze, and Choose Date actions. Due popup and list cards show plain due
 wording (for example Due - Today - 2:00 PM); overdue entries keep their
 highlighted styling and appear under the Overdue section in the list. Snooze
-opens a small menu: 10 Minutes, 1 Hour, and This Evening (today 6:00 PM, or
-tomorrow 9:00 AM if 6:00 PM has already passed). On a recurring reminder,
+opens a small menu: 10 Minutes, 1 Hour, and This Evening before 6:00 PM (today
+at 6:00 PM) or Tomorrow Morning from 6:00 PM onward (tomorrow at 9:00 AM). On a recurring reminder,
 Tomorrow or Next Week moves just that occurrence and keeps the schedule; for
 example, Next Week on a daily reminder pauses it until the same day next week,
 then the daily cadence resumes after you press Done. Choose Date and schedule

@@ -2,12 +2,15 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
-## Unreleased
+## 0.14.1 (2026-12-30)
 
 ### Added
 - **README screenshots** of Quick Capture (live date highlighting and preview) and the reminder list (`docs/screenshots/`), plus a test status badge.
 - **GitHub Actions test workflow** (`.github/workflows/tests.yml`) runs the full unittest suite on `windows-latest` with Python 3.14 for every push and pull request.
 - **Optional code signing in `build.ps1`.** `-Sign` Authenticode-signs and timestamps `QuickRemind.exe` with `signtool` using a certificate-store thumbprint (`QUICKREMIND_SIGN_THUMBPRINT`) or PFX file (`QUICKREMIND_SIGN_PFX` + password), verifies the signature, then builds the ZIP. Documented under README "Code signing (optional)".
+
+### Fixed
+- **Snooze menu no longer offers "This Evening" in the evening.** From 6:00 PM onward the due popup's third Snooze option is **Tomorrow Morning** (tomorrow at 9:00 AM) instead of **This Evening**; before 6:00 PM it remains **This Evening** (today at 6:00 PM).
 
 ## 0.14.0 (2026-12-30)
 
