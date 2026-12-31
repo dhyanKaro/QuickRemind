@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/dhyanKaro/QuickRemind/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/dhyanKaro/QuickRemind/actions/workflows/tests.yml)
 
-A minimal, local-first reminder app for Windows. Press **Ctrl+Alt+Space**, type a reminder in plain English, and press **Enter**.
+A minimal, offline reminder app for Windows. Press **Ctrl+Alt+Space**, type a reminder in plain English, and press **Enter**.
 
 QuickRemind keeps one simple list. Each reminder is plain text with an optional date, time, or repeating schedule. Everything runs on your PC: no account, cloud sync, or telemetry.
 

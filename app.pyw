@@ -1,4 +1,4 @@
-"""QuickRemind: a tiny, local-first reminder app for Windows (Qt UI).
+"""QuickRemind: a tiny, offline reminder app for Windows (Qt UI).
 
 Press Ctrl+Alt+Space to capture a reminder with optional natural-language dates or
 recurring schedules. Stored locally in SQLite; reliably catches up on overdue
