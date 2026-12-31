@@ -113,7 +113,6 @@ Parsing happens entirely on your PC. Uncommon date phrases are handled by the lo
 
 ## Known limitations
 
-- **Windows 10 testing:** Python 3.14 and Qt 6.12 support Windows 10 and QuickRemind uses no Windows 11-only APIs, but release smoke tests are currently run on Windows 11 only. Windows 10 compatibility is verified by the runtime vendors rather than hands-on testing of the packaged build.
 - **Sleeping PCs:** QuickRemind does not wake a sleeping PC or play an alarm. It catches up when Windows resumes or QuickRemind starts.
 - **QuickRemind must be running:** If you exit from the tray, popups stop until you launch it again; missed reminders are shown on the next launch.
 - **Hotkey conflicts:** If another app already owns your hotkey, QuickRemind warns you and remains usable from the tray icon.
