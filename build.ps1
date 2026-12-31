@@ -67,7 +67,7 @@ $BuildPython = Join-Path $Root ".venv-build\Scripts\python.exe"
 if (-not (Test-Path $BuildPython)) {
     Write-Host "Creating build virtualenv (.venv-build)..."
     & py -3 -m venv (Join-Path $Root ".venv-build")
-    if ($LASTEXITCODE -ne 0) { throw "Could not create .venv-build (Python Launcher 'py' with Python 3.14 required)." }
+    if ($LASTEXITCODE -ne 0) { throw "Could not create .venv-build (Python 3.11-3.15 required; 3.14 is used for official builds)." }
     & $BuildPython -m pip install --disable-pip-version-check -r (Join-Path $Root "requirements.lock") -r (Join-Path $Root "requirements-build.txt")
     if ($LASTEXITCODE -ne 0) { throw "Could not install build dependencies." }
 }

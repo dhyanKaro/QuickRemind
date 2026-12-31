@@ -2,6 +2,27 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.14.2 (2026-12-31)
+
+### Changed
+- **User guide rewritten for clarity.** `README.md` is now a focused user guide instead of a mix of feature changelog, implementation notes, and QA checklist. Build, signing, and manual verification instructions moved to `DEVELOPING.md`; the JSON format moved to `docs/export-format.md`.
+- **Clearer platform wording.** QuickRemind is described as an app for Windows, with the requirement stated once: 64-bit Windows 10 (version 1809 or later) or Windows 11. The build is described as a no-install ZIP rather than a portable app whose data travels with the folder.
+- **`START_HERE.txt` shortened** into a one-page quick start with a working link to the online guide and no legacy quote examples or implementation jargon.
+- **Consistent in-app wording.** User-facing text now says "reminders" instead of mixing entries, notes, and thoughts. Quick Capture previews say "Will be saved as" before saving, the empty Edit dialog says the reminder "will be saved", the edit-dialog button says **Clear schedule**, and the window title is **Edit reminder**.
+- **README screenshots regenerated** from the real UI using temporary sample data (`tools/make_screenshots.py`).
+
+### Fixed
+- **Quick Capture no longer says "Saved without a due date." before anything is typed.** The empty bar now shows a typing hint, and saved-state wording appears only after an item is saved.
+- **Empty-list hint respects a custom hotkey** and no longer shows the hardcoded default.
+- **Quick Capture keyboard hints are now visible** in the header instead of collapsing to zero width.
+- **Import summaries use "reminders"** instead of "malformed entries".
+- **Code signing and tray failure messages** point to `quickremind.log` in the QuickRemind data folder.
+
+### Under the hood
+- `requirements.txt` now keeps PySide6 below 6.13 so source installs do not silently move past the last Qt series supporting Windows 10; `requirements.lock` still pins 6.12.1.
+- New tests cover the empty-capture hint, visible shortcut hint, custom-hotkey empty-list hint, and Edit dialog schedule copy.
+- Added `tools/make_screenshots.py` to regenerate README images from the real UI without touching real user data.
+
 ## 0.14.1 (2026-12-30)
 
 ### Added

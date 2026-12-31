@@ -12,7 +12,7 @@ echo ====================
 where py >nul 2>nul
 if errorlevel 1 (
   echo Python Launcher was not found.
-  echo Install Python 3.11 or newer from https://www.python.org/downloads/windows/
+  echo Install 64-bit Python 3.11-3.15 from https://www.python.org/downloads/windows/
   echo During setup, enable the Python Launcher option.
   pause
   exit /b 1

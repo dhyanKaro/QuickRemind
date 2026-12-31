@@ -1384,7 +1384,7 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
                 self.assertEqual((result.imported, result.skipped), (2, len(bad_entries)))
                 self.assertEqual(
                     result.summary(),
-                    f"Imported 2 reminders. Skipped {len(bad_entries)} malformed entries.",
+                    f"Imported 2 reminders. Skipped {len(bad_entries)} malformed reminders.",
                 )
                 pending = target.all_pending()
                 self.assertEqual([r["title"] for r in pending], ["Valid first"])
@@ -2194,6 +2194,19 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.qapp.processEvents()
                 self.assertIsNotNone(qr.capture_window)
                 capture_input = qr.capture_window.input
+                # Empty capture shows a hint, never a premature "Saved" message.
+                self.assertEqual(qr.capture_window.preview_label.text(), app.CAPTURE_IDLE_HINT)
+                self.assertNotIn("Saved", qr.capture_window.preview_label.text())
+                capture_hints = [
+                    lbl
+                    for lbl in qr.capture_window.findChildren(app.QLabel)
+                    if lbl.objectName() == "hint"
+                ]
+                self.assertEqual(len(capture_hints), 1)
+                self.assertEqual(
+                    capture_hints[0].text(), "Enter to add  ·  Esc to close  ·  Ctrl+L: open list"
+                )
+                self.assertGreater(capture_hints[0].width(), 40)
                 capture_input.setPlainText("Call the dentist in two weeks.")
                 self.qapp.processEvents()
 
@@ -2203,6 +2216,8 @@ class QtUiSmokeTests(unittest.TestCase):
                 preview = qr.capture_window.preview_label.text()
                 self.assertIn("Call the dentist", preview)
                 self.assertIn("Due", preview)
+                self.assertIn("Will be saved as", preview)
+                self.assertNotIn("  Saved as", preview)
 
                 qr.save_capture()
                 self.qapp.processEvents()
@@ -3215,6 +3230,21 @@ class QtUiSmokeTests(unittest.TestCase):
                 menu = qr._build_tray_menu()
                 capture_action = next(a for a in menu.actions() if "Quick Capture" in a.text())
                 self.assertIn("Ctrl+Shift+K", capture_action.text())
+                self.assertEqual(capture_action.text(), "Quick Capture (Ctrl+Shift+K)")
+
+                # Empty list hint names the configured hotkey, never the default.
+                qr.show_list_window()
+                self.qapp.processEvents()
+                empty_labels = [
+                    lbl.text() for lbl in qr.list_window.findChildren(app.QLabel)
+                ]
+                self.assertIn(
+                    "Press Ctrl+Shift+K to capture a reminder from any app.", empty_labels
+                )
+                self.assertFalse(any("Ctrl + Alt + Space" in text for text in empty_labels))
+                self.assertIn("0 reminders", empty_labels)
+                qr.list_window.hide()
+                self.qapp.processEvents()
 
                 qr.show_capture()
                 self.qapp.processEvents()
@@ -3299,7 +3329,7 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.assertTrue(cap.isVisible())
                 self.assertEqual(cap.input.toPlainText(), "")
                 self.assertEqual(cap.input.matched_spans, ())
-                self.assertEqual(cap.preview_label.text(), "Saved without a due date.")
+                self.assertEqual(cap.preview_label.text(), app.CAPTURE_IDLE_HINT)
                 self.assertEqual(cap.preview_label.objectName(), "previewMuted")
                 self.assertIs(self.qapp.focusWidget(), cap.input)
 
@@ -3767,6 +3797,13 @@ class QtUiSmokeTests(unittest.TestCase):
         saved.clear()
         dialog = app.EditEntryDialog(None, row, lambda *args: saved.append(args))
         try:
+            dialog_buttons = [b.text() for b in dialog.findChildren(app.QPushButton)]
+            self.assertIn("Clear schedule", dialog_buttons)
+            self.assertNotIn("Clear date", dialog_buttons)
+            self.assertEqual(dialog.windowTitle(), "Edit reminder")
+            dialog.sched_entry.setText("")
+            self.qapp.processEvents()
+            self.assertIn("will be saved to your list", dialog.preview_label.text())
             dialog.sched_entry.setText("2020-01-01 09:00")
             self.qapp.processEvents()
             self.assertIn("That time has already passed", dialog.preview_label.text())

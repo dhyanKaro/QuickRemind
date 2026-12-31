@@ -1,7 +1,7 @@
-"""QuickRemind: a tiny, local-first Windows 11 personal reminder utility (Qt UI).
+"""QuickRemind: a tiny, local-first reminder app for Windows (Qt UI).
 
-Press Ctrl + Alt + Space anywhere to capture an entry with optional natural-language
-dates or recurring schedules. Stored locally in SQLite; reliably catches up on overdue
+Press Ctrl+Alt+Space to capture a reminder with optional natural-language dates or
+recurring schedules. Stored locally in SQLite; reliably catches up on overdue
 reminders after laptop sleep or restart.
 """
 from __future__ import annotations
@@ -507,7 +507,7 @@ THEMES: dict[str, dict[str, str]] = {
 ACTIVE_THEME_NAME = "light"
 
 # ---------------------------------------------------------------------------
-# Typography: native Windows 11 Segoe UI Variable with Segoe UI fallback.
+# Typography: Segoe UI Variable with Segoe UI fallback.
 # Fluent 2 type ramp: 12px caption, 14px body, 20px subtitle. Sizes are pixels.
 # ---------------------------------------------------------------------------
 
@@ -518,6 +518,9 @@ FONT_SIZE_SMALL = 12
 FONT_SIZE_BODY = 14
 FONT_SIZE_TITLE = 20
 FONT_SIZE_CAPTURE = 18
+
+CAPTURE_IDLE_HINT = "Type a reminder. Dates and times are highlighted as you type."
+LIST_IDLE_HINT = "Type naturally: “Call the dentist in two weeks” or “Review goals every Monday.”"
 
 
 def app_font(pixel_size: int = FONT_SIZE_BODY, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
@@ -919,7 +922,7 @@ def apply_theme_to_app(app, theme_name: str = "light") -> None:
 
 
 def force_foreground_hwnd(hwnd: int) -> None:
-    """Reliably bring a top-level window to foreground focus on Windows 11."""
+    """Reliably bring a top-level window to foreground focus on Windows."""
     if sys.platform != "win32" or not hwnd:
         return
     try:
@@ -992,7 +995,7 @@ def format_due_meta(due: Optional[datetime], now: Optional[datetime] = None) -> 
 
 
 # ---------------------------------------------------------------------------
-# Live-highlighting single-line input (TickTick-style date/time highlighting)
+# Live-highlighting single-line input (inline date/time highlighting)
 # ---------------------------------------------------------------------------
 
 class HighlightedLineEdit(QPlainTextEdit):
@@ -1137,17 +1140,19 @@ class QuickCaptureWindow(QWidget):
         title = QLabel("QuickRemind")
         title.setObjectName("captureTitle")
         header.addWidget(title)
-        header.addStretch(1)
-        hint = QLabel("Enter to save  ·  Esc to close  ·  Ctrl+L for list")
+        hint = QLabel("Enter to add  ·  Esc to close  ·  Ctrl+L: open list")
         hint.setObjectName("hint")
+        # Ignored width lets the hint shrink on narrow screens; the stretch factor gives it
+        # all remaining header space so it is fully visible at normal widths.
         hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        header.addWidget(hint)
+        hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(hint, 1)
         layout.addLayout(header)
 
         input_row = QHBoxLayout()
         input_row.setSpacing(8)
         self.input = HighlightedLineEdit(
-            placeholder="Call the dentist in two weeks, or type a thought…",
+            placeholder="Call the dentist in two weeks…",
             font_size=FONT_SIZE_CAPTURE,
             default_time=self.default_time,
         )
@@ -1159,11 +1164,11 @@ class QuickCaptureWindow(QWidget):
         self.add_btn.setMinimumHeight(38)
         self.add_btn.setMinimumWidth(64)
         self.add_btn.setAccessibleName("Add reminder")
-        self.add_btn.setToolTip("Save reminder")
+        self.add_btn.setToolTip("Add reminder")
         input_row.addWidget(self.add_btn)
         layout.addLayout(input_row)
 
-        self.preview_label = QLabel("Saved without a due date.")
+        self.preview_label = QLabel(CAPTURE_IDLE_HINT)
         self.preview_label.setAccessibleName("Reminder preview")
         self.preview_label.setObjectName("previewMuted")
         self.preview_label.setWordWrap(True)
@@ -1182,7 +1187,7 @@ class QuickCaptureWindow(QWidget):
     def _update_preview(self) -> None:
         text = self.input.toPlainText().strip()
         if not text:
-            self.preview_label.setText("Saved without a due date.")
+            self.preview_label.setText(CAPTURE_IDLE_HINT)
             self.preview_label.setObjectName("previewMuted")
             self._repolish_preview()
             return
@@ -1196,17 +1201,18 @@ class QuickCaptureWindow(QWidget):
 
         note_suffix = ("   ·   " + "   ·   ".join(parsed.notes)) if parsed.notes else ""
         if parsed.due_at is None and parsed.recurrence is None:
-            self.preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
+            self.preview_label.setText(f"No due date  ·  Will be saved as: “{parsed.title}”")
             self.preview_label.setObjectName("previewMuted")
         elif parsed.recurrence is not None:
             rule = parsed.recurrence
             self.preview_label.setText(
-                f"↻ {rule.describe()}   ·   Next: {format_due_detail(parsed.due_at)}{note_suffix}"
+                f"↻ {rule.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
+                f"   ·   Will be saved as: “{parsed.title}”{note_suffix}"
             )
             self.preview_label.setObjectName("previewOk")
         else:
             self.preview_label.setText(
-                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”{note_suffix}"
+                f"Due {format_due_detail(parsed.due_at)}   ·   Will be saved as: “{parsed.title}”{note_suffix}"
             )
             self.preview_label.setObjectName("previewOk")
         self._repolish_preview()
@@ -1392,12 +1398,12 @@ class EditEntryDialog(QDialog):
         self.orig_due = datetime.fromisoformat(row["due_at"]) if row["due_at"] else None
         self.orig_rule = RecurrenceRule.from_json(row["recurrence"])
 
-        self.setWindowTitle("Edit Entry")
+        self.setWindowTitle("Edit reminder")
         self.setWindowIcon(get_app_icon(False))
         self.setModal(True)
         self.setMinimumWidth(560)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
-        self.setAccessibleName("Edit Entry")
+        self.setAccessibleName("Edit reminder")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
@@ -1437,7 +1443,7 @@ class EditEntryDialog(QDialog):
         self._initial_sched_text = initial_sched
         self.sched_entry.setText(initial_sched)
         sched_row.addWidget(self.sched_entry, 1)
-        clear_btn = make_button("Clear date", "", self)
+        clear_btn = make_button("Clear schedule", "", self)
         clear_btn.setAccessibleName("Clear schedule")
         clear_btn.clicked.connect(lambda: self.sched_entry.setText(""))
         sched_row.addWidget(clear_btn)
@@ -1492,7 +1498,7 @@ class EditEntryDialog(QDialog):
         try:
             due, rule = self._resolve_schedule()
             if due is None and rule is None:
-                self.preview_label.setText("No due date; saved directly to your list.")
+                self.preview_label.setText("No due date. This reminder will be saved to your list.")
             elif rule is not None:
                 self.preview_label.setText(f"Next: {format_due_detail(due)}   ·   ↻ {rule.describe()}")
             else:
@@ -2290,30 +2296,30 @@ class QuickRemindApp(QObject):
     def _build_tray_menu(self) -> QMenu:
         menu = QMenu()
         self._tray_menu = menu
-        open_action = QAction("Open Reminders", menu)
-        open_action.setToolTip("Open the reminder list")
+        open_action = QAction("Open reminder list", menu)
+        open_action.setToolTip("Show the reminder list")
         open_action.triggered.connect(self.show_list_window)
         menu.addAction(open_action)
         menu.setDefaultAction(open_action)
 
-        capture_action = QAction(f"Quick Capture   ({self.hotkey_label})", menu)
+        capture_action = QAction(f"Quick Capture ({self.hotkey_label})", menu)
         capture_action.setToolTip("Open Quick Capture to add a reminder")
         capture_action.triggered.connect(self.show_capture)
         menu.addAction(capture_action)
         menu.addSeparator()
 
         self._pause_1h_action = QAction("Pause reminders for 1 hour", menu)
-        self._pause_1h_action.setToolTip("Pause all due reminder popups for one hour")
+        self._pause_1h_action.setToolTip("Pause reminder popups for one hour")
         self._pause_1h_action.triggered.connect(lambda _checked=False: self.pause_reminders_for_one_hour())
         menu.addAction(self._pause_1h_action)
 
         self._pause_tomorrow_action = QAction("Pause until tomorrow (9:00 AM)", menu)
-        self._pause_tomorrow_action.setToolTip("Pause all due reminder popups until tomorrow at 9:00 AM")
+        self._pause_tomorrow_action.setToolTip("Pause reminder popups until tomorrow at 9:00 AM")
         self._pause_tomorrow_action.triggered.connect(lambda _checked=False: self.pause_until_tomorrow())
         menu.addAction(self._pause_tomorrow_action)
 
         self._resume_action = QAction("Resume reminders", menu)
-        self._resume_action.setToolTip("Resume due reminder popups and catch up missed reminders")
+        self._resume_action.setToolTip("Resume reminder popups and show any missed reminders")
         self._resume_action.triggered.connect(lambda _checked=False: self.resume_reminders())
         menu.addAction(self._resume_action)
         menu.addSeparator()
@@ -2384,7 +2390,7 @@ class QuickRemindApp(QObject):
             if self._start_with_windows_action is not None:
                 self._start_with_windows_action.setChecked(actual)
             self._show_tray_message(
-                "Couldn't update Start with Windows. See quickremind.log for details.",
+                "Couldn't update Start with Windows. See quickremind.log in the QuickRemind data folder.",
                 warning=True,
             )
             return False
@@ -2407,7 +2413,7 @@ class QuickRemindApp(QObject):
         except Exception as exc:
             log_error(f"Export reminders failed: {exc}")
             self._show_tray_message(
-                "Couldn't export reminders. See quickremind.log for details.", warning=True
+                "Couldn't export reminders. See quickremind.log in the QuickRemind data folder.", warning=True
             )
             return
         noun = "reminder" if count == 1 else "reminders"
@@ -2427,7 +2433,7 @@ class QuickRemindApp(QObject):
         except Exception as exc:
             log_error(f"Import reminders failed: {exc}")
             self._show_tray_message(
-                "Couldn't import reminders. See quickremind.log for details.", warning=True
+                "Couldn't import reminders. See quickremind.log in the QuickRemind data folder.", warning=True
             )
             return
         if self.list_window is not None and self.list_window.isVisible():
@@ -2740,7 +2746,7 @@ class QuickRemindApp(QObject):
         self.due_header_label.setObjectName("dueTitle")
         header.addWidget(self.due_header_label)
         header.addStretch(1)
-        open_list_btn = make_button("Open List", "rowAction", win)
+        open_list_btn = make_button("Open list", "rowAction", win)
         open_list_btn.setAccessibleName("Open reminder list")
         open_list_btn.clicked.connect(self.show_list_window)
         header.addWidget(open_list_btn)
@@ -3039,13 +3045,13 @@ class QuickRemindApp(QObject):
         app_title.setObjectName("appTitle")
         title_row.addWidget(app_title)
 
-        self.list_count_label = QLabel("0 entries")
+        self.list_count_label = QLabel("0 reminders")
         self.list_count_label.setObjectName("muted")
         title_row.addWidget(self.list_count_label)
         title_row.addStretch(1)
 
         self.show_completed_checkbox = QCheckBox("Show completed", top)
-        self.show_completed_checkbox.setAccessibleName("Show completed entries")
+        self.show_completed_checkbox.setAccessibleName("Show completed reminders")
         self.show_completed_checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
         self.show_completed_checkbox.toggled.connect(lambda _checked: self.refresh_list_window())
         title_row.addWidget(self.show_completed_checkbox)
@@ -3060,7 +3066,7 @@ class QuickRemindApp(QObject):
         add_row = QHBoxLayout()
         add_row.setSpacing(8)
         self.list_add_input = HighlightedLineEdit(
-            placeholder="Add a reminder or note…  e.g. Call dentist in 2 weeks",
+            placeholder="Add a reminder…  e.g., Call the dentist in two weeks",
             font_size=FONT_SIZE_BODY,
             default_time=self.default_time,
         )
@@ -3074,10 +3080,7 @@ class QuickRemindApp(QObject):
         add_row.addWidget(self.list_add_btn)
         add_lay.addLayout(add_row)
 
-        self.list_preview_label = QLabel(
-            "Type naturally: “Call dentist in 2 weeks”, “Review goals every Monday”, "
-            "or paste a quote you want to revisit."
-        )
+        self.list_preview_label = QLabel(LIST_IDLE_HINT)
         self.list_preview_label.setObjectName("hint")
         self.list_preview_label.setWordWrap(True)
         add_lay.addWidget(self.list_preview_label)
@@ -3112,10 +3115,7 @@ class QuickRemindApp(QObject):
             return
         text = self.list_add_input.toPlainText().strip()
         if not text:
-            self.list_preview_label.setText(
-                "Type naturally: “Call dentist in 2 weeks”, “Review goals every Monday”, "
-                "or paste a quote you want to revisit."
-            )
+            self.list_preview_label.setText(LIST_IDLE_HINT)
             self._set_preview_style(self.list_preview_label, "hint")
             return
         try:
@@ -3129,17 +3129,17 @@ class QuickRemindApp(QObject):
 
         note_suffix = ("   ·   " + "   ·   ".join(parsed.notes)) if parsed.notes else ""
         if parsed.due_at is None and parsed.recurrence is None:
-            self.list_preview_label.setText(f"No due date  ·  Saved as: “{parsed.title}”")
+            self.list_preview_label.setText(f"No due date  ·  Will be saved as: “{parsed.title}”")
             self._set_preview_style(self.list_preview_label, "previewMuted")
         elif parsed.recurrence is not None:
             self.list_preview_label.setText(
                 f"↻ {parsed.recurrence.describe()}   ·   Next: {format_due_detail(parsed.due_at)}"
-                f"   ·   Saved as: “{parsed.title}”{note_suffix}"
+                f"   ·   Will be saved as: “{parsed.title}”{note_suffix}"
             )
             self._set_preview_style(self.list_preview_label, "previewOk")
         else:
             self.list_preview_label.setText(
-                f"Due {format_due_detail(parsed.due_at)}   ·   Saved as: “{parsed.title}”{note_suffix}"
+                f"Due {format_due_detail(parsed.due_at)}   ·   Will be saved as: “{parsed.title}”{note_suffix}"
             )
             self._set_preview_style(self.list_preview_label, "previewOk")
 
@@ -3220,7 +3220,7 @@ class QuickRemindApp(QObject):
             buckets[classify_due_bucket(due, now)].append(row)
         overdue_count = len(buckets["overdue"])
         if not pending:
-            count_text = "0 entries"
+            count_text = "0 reminders"
         elif overdue_count:
             count_text = f"{len(pending)} pending  ·  {overdue_count} overdue"
         else:
@@ -3237,7 +3237,7 @@ class QuickRemindApp(QObject):
             empty_title.setObjectName("sectionTitle")
             empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             el.addWidget(empty_title)
-            empty_hint = QLabel("Press Ctrl + Alt + Space from anywhere to capture a reminder.")
+            empty_hint = QLabel(f"Press {self.hotkey_label} to capture a reminder from any app.")
             empty_hint.setObjectName("muted")
             empty_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             empty_hint.setWordWrap(True)
@@ -3284,8 +3284,8 @@ class QuickRemindApp(QObject):
                 header_lay.addStretch(1)
                 clear_btn = make_button("Clear completed", "rowAction", header_row)
                 clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                clear_btn.setAccessibleName("Clear completed entries")
-                clear_btn.setToolTip("Permanently remove completed entries")
+                clear_btn.setAccessibleName("Clear completed reminders")
+                clear_btn.setToolTip("Permanently remove completed reminders")
                 clear_btn.clicked.connect(lambda _checked=False: self._clear_completed_from_list())
                 header_lay.addWidget(clear_btn)
                 self.list_cards_layout.addWidget(header_row)
@@ -3299,9 +3299,9 @@ class QuickRemindApp(QObject):
         box = QMessageBox(self.list_window)
         box.setWindowTitle(APP_NAME)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setText("Clear completed entries?")
+        box.setText("Clear completed reminders?")
         box.setInformativeText(
-            "This permanently removes completed entries from your list. Pending reminders are not affected."
+            "This permanently removes completed reminders from your list. Pending reminders are not affected."
         )
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
@@ -3672,7 +3672,7 @@ def startup_failure_message(exc: BaseException) -> str:
 
 def main() -> None:
     if sys.platform != "win32":
-        print("QuickRemind is designed for Windows 11.")
+        print("QuickRemind requires Windows 10 or Windows 11.")
         return
 
     want_capture = "--capture" in sys.argv

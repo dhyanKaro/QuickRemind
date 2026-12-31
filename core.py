@@ -760,7 +760,7 @@ class ParsedEntry:
 
     def preview_text(self, now: Optional[datetime] = None) -> str:
         if self.due_at is None and self.recurrence is None:
-            return f"{self.title}   ·   No due date (saved to list)"
+            return f"{self.title}   ·   No due date (will be saved to list)"
         due_label = format_due_datetime(self.due_at, now=now)
         if self.recurrence is not None:
             text = f"{self.title}   ·   {due_label}   (↻ {self.recurrence.describe()})"
@@ -2461,7 +2461,7 @@ class ImportResult:
         plural = "" if self.imported == 1 else "s"
         text = f"Imported {self.imported} reminder{plural}."
         if self.skipped:
-            noun = "entry" if self.skipped == 1 else "entries"
+            noun = "reminder" if self.skipped == 1 else "reminders"
             text += f" Skipped {self.skipped} malformed {noun}."
         return text
 
