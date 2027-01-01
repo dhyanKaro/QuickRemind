@@ -75,8 +75,9 @@ TIME_OF_DAY_MAP = {
 # --- Compiled Regexes ---
 
 TIME_AMPM_RE = re.compile(
-    r"\b(?:at\s+)?(?P<hour>\d{1,2})(?:[:.](?P<minute>[0-5]\d))?\s*"
-    r"(?P<ampm>a\.?m\.?|p\.?m\.?)(?=\b|\s|$|[,.!?])",
+    r"\b(?:at\s+)?(?P<hour>\d{1,2})(?:[:.](?P<minute>[0-5]\d))?"
+    r"(?:\s*(?P<ampm>a\.?m\.?|p\.?m\.?)|(?P<short>[ap]))"
+    r"(?=\b|\s|$|[,.!?])",
     re.IGNORECASE,
 )
 TIME_24_RE = re.compile(
@@ -880,7 +881,11 @@ def _extract_time(
     if match and not _overlaps(spans, *match.span()):
         hour = int(match.group("hour"))
         minute = int(match.group("minute") or 0)
-        ampm = match.group("ampm").lower().replace(".", "")
+        ampm = (match.group("ampm") or match.group("short")).lower().replace(".", "")
+        if ampm == "a":
+            ampm = "am"
+        elif ampm == "p":
+            ampm = "pm"
         if 1 <= hour <= 12:
             if ampm == "pm" and hour != 12:
                 hour += 12

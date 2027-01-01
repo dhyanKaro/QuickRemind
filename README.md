@@ -101,7 +101,7 @@ Create `%LOCALAPPDATA%\QuickRemind\config.json` (optional). Missing or invalid v
 ## Dates, times, and repeats
 
 - **Date only:** uses 9:00 AM local time by default (`default_time` changes this). An explicit time always wins.
-- **Times of day:** `morning` = 9:00 AM, `afternoon` = 2:00 PM, `evening` = 6:00 PM, `tonight` = 8:00 PM. Next to a clock time they choose AM or PM instead: `Friday evening at 8` means 8:00 PM.
+- **Times of day:** `morning` = 9:00 AM, `afternoon` = 2:00 PM, `evening` = 6:00 PM, `tonight` = 8:00 PM. Next to a clock time they choose AM or PM instead: `Friday evening at 8` means 8:00 PM. Clock times accept `am`/`pm` or the short suffixes `a`/`p` (`9a` = 9:00 AM, `10p` = 10:00 PM).
 - **Month and day without a year:** picks the next future occurrence.
 - **On the Nth:** `on the 15th` picks the next future 15th, skipping months that do not have that day.
 - **End of month:** the last day of the current month, or next month if that time has already passed.

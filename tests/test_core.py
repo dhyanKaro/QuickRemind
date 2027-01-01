@@ -420,6 +420,41 @@ class NaturalDateParsingTests(unittest.TestCase):
         self.assertEqual(e2.title, "Take out recycling")
         self.assertEqual(e2.due_at, datetime(2026, 12, 27, 20, 0, 0))
 
+    def test_short_am_pm_suffixes(self) -> None:
+        # 4:00 PM now -> "at 10p" is today at 10 PM; "at 9a" has passed -> tomorrow at 9 AM.
+        e1 = core.parse_entry("Call mom at 10p", self.now)
+        self.assertEqual(e1.title, "Call mom")
+        self.assertEqual(e1.due_at, datetime(2026, 12, 27, 22, 0, 0))
+        self.assertEqual(e1.matched_spans, ((9, 15),))
+
+        e2 = core.parse_entry("Standup at 9a", self.now)
+        self.assertEqual(e2.title, "Standup")
+        self.assertEqual(e2.due_at, datetime(2026, 12, 28, 9, 0, 0))
+        self.assertEqual(e2.matched_spans, ((8, 13),))
+
+        e3 = core.parse_entry("Meeting tomorrow at 10:30p", self.now)
+        self.assertEqual(e3.title, "Meeting")
+        self.assertEqual(e3.due_at, datetime(2026, 12, 28, 22, 30, 0))
+
+        # Noon/midnight and uppercase suffixes follow the regular 12-hour rules.
+        self.assertEqual(
+            core.parse_entry("Lunch at 12p", self.now).due_at,
+            datetime(2026, 12, 28, 12, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Reset at 12A", self.now).due_at,
+            datetime(2026, 12, 28, 0, 0, 0),
+        )
+        self.assertEqual(
+            core.parse_entry("Dinner Friday evening at 8p", self.now).due_at,
+            datetime(2027, 1, 1, 20, 0, 0),
+        )
+
+        # Single-letter suffixes must be attached to the time, so plain numbers stay undated.
+        plain = core.parse_entry("Call 10 people", self.now)
+        self.assertEqual(plain.title, "Call 10 people")
+        self.assertIsNone(plain.due_at)
+
     def test_time_only_today_vs_tomorrow(self) -> None:
         # 4:00 PM now -> "at 6pm" is today at 6pm; "at 9am" has passed -> tomorrow at 9am
         e1 = core.parse_entry("Stretch at 6pm", self.now)
@@ -460,6 +495,8 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("  Book trip next Friday  ", ["next Friday"]),
             ("Submit form 2027-01-12 at 3:30pm", ["2027-01-12", "at 3:30pm"]),
             ("Call mom at 6pm", ["at 6pm"]),
+            ("Call mom at 10p", ["at 10p"]),
+            ("Standup at 9a", ["at 9a"]),
             ("Call mom in an hour and a half", ["in an hour and a half"]),
             ("Call mom 2 hours from now", ["2 hours from now"]),
             ("Call mom in 24h", ["in 24h"]),

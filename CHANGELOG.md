@@ -2,6 +2,11 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.14.4 (2027-01-01)
+
+### Added
+- **Short AM/PM suffixes on clock times.** `10p` and `9a` (and minute forms like `10:30p`) now mean 10:00 PM and 9:00 AM, alongside the existing `10pm` / `9am` forms. The suffixes must be attached to the time, so plain numbers like `10 people` stay undated.
+
 ## 0.14.3 (2027-01-01)
 
 ### Added
