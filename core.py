@@ -141,8 +141,8 @@ RECUR_TOD_DAILY_RE = re.compile(
 
 # Relative and calendar date patterns
 RELATIVE_RE = re.compile(
-    r"\b(?:in|after)\s+(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s+"
-    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b",
+    r"\b(?:in|after)\s+(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s*"
+    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|h|days?|weeks?|months?|years?)\b",
     re.IGNORECASE,
 )
 RELATIVE_HALF_HOUR_RE = re.compile(
@@ -153,14 +153,14 @@ RELATIVE_HALF_HOUR_RE = re.compile(
 # At least one anchor (in/after prefix or "from now" suffix) is required so ordinary
 # sentences like "The film ran an hour and a half" are never treated as reminders.
 RELATIVE_AND_HALF_RE = re.compile(
-    r"\b(?:(?P<pre>in|after)\s+)?(?P<num>\d+|[a-z]+)\s+"
-    r"(?P<unit>hours?|hrs?)\s+and\s+a\s+half(?:\s+(?P<suf>from\s+now))?\b",
+    r"\b(?:(?P<pre>in|after)\s+)?(?P<num>\d+|[a-z]+)\s*"
+    r"(?P<unit>hours?|hrs?|h)\s+and\s+a\s+half(?:\s+(?P<suf>from\s+now))?\b",
     re.IGNORECASE,
 )
 # "2 hours from now" / "in 3 days from now" (same unit semantics as "in"/"after").
 RELATIVE_FROM_NOW_RE = re.compile(
-    r"\b(?:(?:in|after)\s+)?(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s+"
-    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)"
+    r"\b(?:(?:in|after)\s+)?(?P<num>\d+|[a-z]+(?:[- ]+[a-z]+)?)\s*"
+    r"(?P<unit>seconds?|minutes?|mins?|hours?|hrs?|h|days?|weeks?|months?|years?)"
     r"\s+from\s+now\b",
     re.IGNORECASE,
 )
@@ -1093,7 +1093,7 @@ def _relative_due(
     if unit.startswith(("minute", "min")):
         due = add_elapsed_local(now, timedelta(minutes=amount), tz=tz)
         return due, due.date()
-    if unit.startswith(("hour", "hr")):
+    if unit == "h" or unit.startswith(("hour", "hr")):
         due = add_elapsed_local(now, timedelta(hours=amount), tz=tz)
         return due, due.date()
     if unit.startswith("day"):
@@ -1114,7 +1114,7 @@ def _is_subday_relative(text: str) -> bool:
         return True
     for pattern in (RELATIVE_FROM_NOW_RE, RELATIVE_RE):
         m = pattern.search(text)
-        if m and m.group("unit").lower().startswith(("sec", "min", "hour", "hr")):
+        if m and m.group("unit").lower().startswith(("sec", "min", "hour", "hr", "h")):
             return True
     return bool(RELATIVE_HALF_HOUR_RE.search(text))
 

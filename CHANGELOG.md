@@ -2,6 +2,11 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.14.3 (2027-01-01)
+
+### Added
+- **Compact hour shorthand for relative times.** Phrases like `in 24h`, `in 2 h`, `2h from now`, and `in 2h and a half` now parse as elapsed hours, highlighted inline and handled as elapsed time in the date picker. Existing word forms such as `in 2 hours` are unchanged.
+
 ## 0.14.2 (2026-12-31)
 
 ### Changed

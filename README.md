@@ -106,7 +106,7 @@ Create `%LOCALAPPDATA%\QuickRemind\config.json` (optional). Missing or invalid v
 - **On the Nth:** `on the 15th` picks the next future 15th, skipping months that do not have that day.
 - **End of month:** the last day of the current month, or next month if that time has already passed.
 - **Numeric slash dates:** `12/03/2027` and `12/03` follow your Windows short-date order (month/day or day/month). Unambiguous dates such as `25/12/2027` work either way. The preview notes an assumption when both numbers are 12 or less.
-- **Relative times:** `in 10 minutes` and `in 2 hours` count real elapsed time; `in 3 days`, `tomorrow`, and `next week` use calendar days. `in an hour and a half` and `2 hours from now` are also supported.
+- **Relative times:** `in 10 minutes` and `in 2 hours` count real elapsed time; `in 3 days`, `tomorrow`, and `next week` use calendar days. `in an hour and a half` and `2 hours from now` are also supported, and hours can be written compactly as `h` (`in 24h`, `2h from now`).
 - **Repeats:** `every day`, `every weekday`, `every week`, `weekly`, `every Sunday`, `every Monday at 10am`, `every month`, and `every year`. Weekly repeats keep their original weekday even if one occurrence is moved.
 
 Parsing happens entirely on your PC. Uncommon date phrases are handled by the local `dateparser` library; text is never sent to an external service.

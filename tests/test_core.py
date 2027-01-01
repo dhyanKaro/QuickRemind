@@ -77,6 +77,31 @@ class NaturalDateParsingTests(unittest.TestCase):
         self.assertEqual(entry.title, "Call mom")
         self.assertEqual(entry.due_at, datetime(2026, 12, 27, 18, 0, 0))
 
+    def test_compact_hour_abbreviation(self) -> None:
+        entry = core.parse_entry("Call mom in 24h", self.now)
+        self.assertEqual(entry.title, "Call mom")
+        self.assertEqual(entry.due_at, datetime(2026, 12, 28, 16, 0, 0))
+        self.assertEqual(entry.matched_spans, ((9, 15),))
+
+        spaced = core.parse_entry("Call mom in 24 h", self.now)
+        self.assertEqual(spaced.title, "Call mom")
+        self.assertEqual(spaced.due_at, datetime(2026, 12, 28, 16, 0, 0))
+        self.assertEqual(spaced.matched_spans, ((9, 16),))
+
+        from_now = core.parse_entry("Check oven 2h from now", self.now)
+        self.assertEqual(from_now.title, "Check oven")
+        self.assertEqual(from_now.due_at, datetime(2026, 12, 27, 18, 0, 0))
+
+        half = core.parse_entry("Check oven in 2h and a half", self.now)
+        self.assertEqual(half.title, "Check oven")
+        self.assertEqual(half.due_at, datetime(2026, 12, 27, 18, 30, 0))
+
+        # Elapsed sub-day shorthand is preserved by dialogs instead of using the fallback time.
+        self.assertEqual(
+            core.parse_date_input("in 24h", now=self.now, fallback_time=time(9, 0)),
+            datetime(2026, 12, 28, 16, 0, 0),
+        )
+
     def test_in_ten_days(self) -> None:
         entry = core.parse_entry("Call John in 10 days.", self.now)
         self.assertEqual(entry.title, "Call John")
@@ -437,6 +462,7 @@ class NaturalDateParsingTests(unittest.TestCase):
             ("Call mom at 6pm", ["at 6pm"]),
             ("Call mom in an hour and a half", ["in an hour and a half"]),
             ("Call mom 2 hours from now", ["2 hours from now"]),
+            ("Call mom in 24h", ["in 24h"]),
             ("Dinner Friday evening at 8", ["Friday", "evening at 8"]),
             ("Pay the invoice tomorrow at midnight", ["tomorrow", "at midnight"]),
             ("Pay bill on the 15th at 6pm", ["on the 15th", "at 6pm"]),
