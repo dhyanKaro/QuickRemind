@@ -2,6 +2,11 @@
 
 All notable user-visible changes to QuickRemind, newest first. Version headings follow `VERSION`; documentation and test-only commits between version bumps are folded into the version they ship with. Dates are the commit dates. Release tags use the form `v<version>`.
 
+## 0.14.5 (2027-01-02)
+
+### Added
+- **Snooze until next week from the Snooze menu.** The due popup's **Snooze** dropdown now includes **Next Week** alongside the other presets, moving the current occurrence seven days out at the same clock time while keeping any repeat schedule.
+
 ## 0.14.4 (2027-01-01)
 
 ### Added

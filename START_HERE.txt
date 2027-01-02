@@ -30,9 +30,10 @@ done or undone, Enter edits a pending reminder, and Delete removes it with a
 completed removes them after confirmation.
 
 When a reminder is due, a popup offers Done, Tomorrow, Next Week, Snooze, and
-Choose Date. Closing the popup keeps the reminder in your list. If the PC was
-asleep or QuickRemind was closed, missed reminders appear when Windows resumes
-or QuickRemind starts again.
+Choose Date. Snooze opens a menu with 10 Minutes, 1 Hour, This Evening (or
+Tomorrow Morning from 6:00 PM onward), and Next Week. Closing the popup keeps
+the reminder in your list. If the PC was asleep or QuickRemind was closed,
+missed reminders appear when Windows resumes or QuickRemind starts again.
 
 To start automatically with Windows, right-click the QuickRemind tray icon
 and check "Start with Windows". The shortcut points at QuickRemind.exe where

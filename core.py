@@ -417,7 +417,7 @@ def snooze_menu_presets(now: Optional[datetime] = None) -> tuple[tuple[str, str]
 
     Before 6:00 PM the third option is This Evening (today 6:00 PM). From
     6:00 PM onward, when this evening has passed or arrived, it becomes
-    Tomorrow Morning (tomorrow 9:00 AM).
+    Tomorrow Morning (tomorrow 9:00 AM). Next Week is always offered last.
     """
     current = now or datetime.now()
     options = [("10 Minutes", "snooze_10m"), ("1 Hour", "snooze_1h")]
@@ -425,6 +425,7 @@ def snooze_menu_presets(now: Optional[datetime] = None) -> tuple[tuple[str, str]
         options.append(("This Evening", "this_evening"))
     else:
         options.append(("Tomorrow Morning", "tomorrow_morning"))
+    options.append(("Next Week", "next_week"))
     return tuple(options)
 
 

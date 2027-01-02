@@ -784,6 +784,7 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
                 ("10 Minutes", "snooze_10m"),
                 ("1 Hour", "snooze_1h"),
                 ("This Evening", "this_evening"),
+                ("Next Week", "next_week"),
             ),
         )
         for evening_time in (
@@ -796,6 +797,7 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
                     ("10 Minutes", "snooze_10m"),
                     ("1 Hour", "snooze_1h"),
                     ("Tomorrow Morning", "tomorrow_morning"),
+                    ("Next Week", "next_week"),
                 ),
             )
         with tempfile.TemporaryDirectory() as temp:
@@ -2315,7 +2317,7 @@ class QtUiSmokeTests(unittest.TestCase):
                 self.assertIsNotNone(snooze_menu)
                 self.assertEqual(
                     [action.text() for action in snooze_menu.actions()],
-                    ["10 Minutes", "1 Hour", "This Evening"],
+                    ["10 Minutes", "1 Hour", "This Evening", "Next Week"],
                 )
                 # Menu relies on global themed QMenu QSS, not a local stylesheet override.
                 self.assertEqual(snooze_menu.styleSheet(), "")
@@ -2647,6 +2649,34 @@ class QtUiSmokeTests(unittest.TestCase):
                 qr.shutdown()
                 self.qapp.processEvents()
 
+    def test_due_popup_snooze_menu_next_week_triggers_preset(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = core.ReminderStore(Path(temp) / "snooze_next_week.sqlite3", auto_backup=False)
+            qr = app.QuickRemindApp(store=store, start_services=False)
+            try:
+                now = datetime(2026, 12, 28, 10, 15, 0)
+                rid = store.add("Snooze menu next week", due=now, now=now)
+                qr.present_due_reminders(store.due_for_alert(now, catch_up=True), now=now)
+                self.qapp.processEvents()
+                snooze_btn = next(
+                    b for b in qr.due_window.findChildren(app.QPushButton) if b.text() == "Snooze"
+                )
+                actions = {a.text(): a for a in snooze_btn.menu().actions()}
+                self.assertIn("Next Week", actions)
+
+                actions["Next Week"].trigger()
+                self.qapp.processEvents()
+                self.assertIsNone(qr.due_window)
+                row = store.get(rid)
+                self.assertEqual(row["status"], "pending")
+                due_after = datetime.fromisoformat(row["due_at"])
+                expected_day = datetime.now().date() + timedelta(days=7)
+                self.assertEqual(due_after.date(), expected_day)
+                self.assertEqual(due_after.time(), time(10, 15, 0))
+            finally:
+                qr.shutdown()
+                self.qapp.processEvents()
+
     def test_due_popup_snooze_menu_offers_next_morning_in_evening(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             store = core.ReminderStore(Path(temp) / "evening_snooze_menu.sqlite3")
@@ -2668,7 +2698,7 @@ class QtUiSmokeTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     [a.text() for a in snooze_btn.menu().actions()],
-                    ["10 Minutes", "1 Hour", "This Evening"],
+                    ["10 Minutes", "1 Hour", "This Evening", "Next Week"],
                 )
 
                 qr._destroy_due_window()
@@ -2684,7 +2714,7 @@ class QtUiSmokeTests(unittest.TestCase):
                 actions = {a.text(): a for a in snooze_btn.menu().actions()}
                 self.assertEqual(
                     list(actions),
-                    ["10 Minutes", "1 Hour", "Tomorrow Morning"],
+                    ["10 Minutes", "1 Hour", "Tomorrow Morning", "Next Week"],
                 )
                 self.assertNotIn("This Evening", actions)
 
